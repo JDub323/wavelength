@@ -13,6 +13,7 @@
       {% if me %}
         <a href="{{ url_for('home') }}">Home</a>
         <a href="{{ url_for('search') }}">Search</a>
+        <a href="{{ url_for('spotify_page') }}">Spotify</a>
         <span class="who">@{{ me }}</span>
         <a href="{{ url_for('logout') }}">Log out</a>
       {% else %}

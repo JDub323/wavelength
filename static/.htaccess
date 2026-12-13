@@ -1,0 +1,2 @@
+# Allow the course web server to serve static files (spotify-callback.html must be reachable over https).
+Require all granted

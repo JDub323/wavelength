@@ -1,7 +1,9 @@
--- Song Tinder schema (MySQL 5.7+ / 8.x). 15 relations.
+-- Wavelength schema (MySQL 5.7+ / 8.x). 17 relations.
 -- Spotify track IDs are case-sensitive, so every track_id column uses ascii_bin.
 
 SET FOREIGN_KEY_CHECKS = 0;
+DROP TABLE IF EXISTS playlist_exports;
+DROP TABLE IF EXISTS spotify_accounts;
 DROP TABLE IF EXISTS listening_history;
 DROP TABLE IF EXISTS swipes;
 DROP TABLE IF EXISTS friendships;
@@ -115,6 +117,7 @@ CREATE TABLE playlists (
     target_tempo            FLOAT,
     era_start               SMALLINT,   -- release-year range ("90s" -> 1990-1999), NULL = any
     era_end                 SMALLINT,
+    spotify_source_id       VARCHAR(64),  -- Spotify playlist this one was imported from, if any
     FOREIGN KEY (owner_id) REFERENCES users(user_id) ON DELETE CASCADE,
     FOREIGN KEY (genre_id) REFERENCES genres(genre_id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -192,4 +195,29 @@ CREATE TABLE playlist_languages (
     language    VARCHAR(20) NOT NULL,
     PRIMARY KEY (playlist_id, language),
     FOREIGN KEY (playlist_id) REFERENCES playlists(playlist_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---------- Spotify account linking ----------
+-- one linked Spotify account per Wavelength user, and each Spotify account links to one user
+CREATE TABLE spotify_accounts (
+    user_id            INT PRIMARY KEY,
+    spotify_account_id VARCHAR(64)  NOT NULL UNIQUE,
+    display_name       VARCHAR(255),
+    access_token       TEXT         NOT NULL,
+    refresh_token      TEXT,
+    expires_at         DATETIME     NOT NULL,
+    scopes             VARCHAR(512),
+    linked_at          DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- the Spotify playlist each user exported a Wavelength playlist to (re-exporting adds new songs to it)
+CREATE TABLE playlist_exports (
+    playlist_id         INT NOT NULL,
+    user_id             INT NOT NULL,
+    spotify_playlist_id VARCHAR(64) NOT NULL,
+    exported_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (playlist_id, user_id),
+    FOREIGN KEY (playlist_id) REFERENCES playlists(playlist_id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id)     REFERENCES users(user_id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

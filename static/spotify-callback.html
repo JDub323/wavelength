@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <title>Linking Spotify · Wavelength</title>
+</head>
+<body style="font-family: system-ui, sans-serif; background: #070b1d; color: #eef1ff; padding: 2rem;">
+  <p>Linking your Spotify account…</p>
+  <script>
+    // Spotify only sends users back to https pages, but the app itself runs on plain http (port 5043).
+    // This page is served over https by the course web server and passes Spotify's answer
+    // (?code=...&state=... or ?error=...) straight on to the app, which checks the state.
+    var APP_CALLBACK = "http://db8.cse.nd.edu:5043/spotify/callback";
+    location.replace(APP_CALLBACK + location.search);
+  </script>
+</body>
+</html>

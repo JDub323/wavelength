@@ -7,11 +7,20 @@
     <div>
       <h1>{{ pl.name }}</h1>
       <p class="muted">by @{{ pl.owner }} · {{ pl.genre or 'any genre' }} · {{ tracks|length }} songs
+        {% if pl.spotify_source_id %}· imported from <a href="https://open.spotify.com/playlist/{{ pl.spotify_source_id }}" target="_blank" rel="noopener">Spotify</a>{% endif %}
         {% if collaborators %}· with {% for c in collaborators %}@{{ c.username }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}</p>
     </div>
     <div class="column">
       <a class="btn" href="{{ url_for('swipe', playlist_id=pl.playlist_id) }}">Start swiping →</a>
-      <button class="btn" onclick="document.querySelector('.successMessage').style.display = 'block'">Sync to Spotify</button>
+      {% if spotify_linked %}
+      <form method="post" action="{{ url_for('spotify_export', playlist_id=pl.playlist_id) }}"
+            onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Saving…'">
+        <button class="btn">{{ 'Update on Spotify' if spotify_export else 'Save to Spotify' }}</button></form>
+      {% if spotify_export %}<a class="small-link" href="https://open.spotify.com/playlist/{{ spotify_export.spotify_playlist_id }}"
+         target="_blank" rel="noopener">Open in Spotify ↗</a>{% endif %}
+      {% else %}
+      <a class="btn" href="{{ url_for('spotify_page') }}" title="Link your Spotify account to save playlists there">Save to Spotify</a>
+      {% endif %}
     </div>
   </div>
 
@@ -35,7 +44,6 @@
     </form>
     {% endif %}
   </details>
-  <div class="flash ok successMessage">Playlist successfully synced to spotify account</div>
 </section>
 
 <section class="card vibe">

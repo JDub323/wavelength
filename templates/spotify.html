@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Spotify · Wavelength{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Spotify</h1>
+  {% if not configured %}
+    <p>Spotify linking isn't set up on this server yet. The app's Client ID goes in <code>config.py</code> (see the README).</p>
+  {% elif acct %}
+    <div class="row">
+      <p>Linked to <strong>{{ acct.display_name or acct.spotify_account_id }}</strong>
+        <span class="muted">· since {{ acct.linked_at.strftime('%b %d, %Y') }}</span></p>
+      <form method="post" action="{{ url_for('spotify_unlink') }}" onsubmit="return confirm('Unlink your Spotify account?')">
+        <button class="btn small ghost">Unlink</button></form>
+    </div>
+    <ul class="spotify-perks">
+      <li><strong>Import</strong> one of your Spotify playlists below to start a Wavelength playlist from it.</li>
+      <li><strong>Save to Spotify</strong> on any playlist page copies it to your Spotify, in its smoothed order.</li>
+      <li><strong>Play full songs</strong> on your phone, computer or the web player while swiping (needs Premium).</li>
+    </ul>
+  {% else %}
+    <p>Link your Spotify account to import your playlists, save Wavelength playlists to Spotify,
+       and play whole songs while you swipe (needs Spotify Premium).</p>
+    <a class="btn" href="{{ url_for('spotify_link_start') }}">Link Spotify account</a>
+  {% endif %}
+  {% if problem %}<div class="flash error">{{ problem }}</div>{% endif %}
+</section>
+
+{% if acct and playlists %}
+<h2>Your Spotify playlists</h2>
+<table>
+  <thead><tr><th></th><th>Playlist</th><th>Owner</th><th>Songs</th><th></th></tr></thead>
+  <tbody>
+  {% for p in playlists %}
+    <tr>
+      <td class="cover">{% if p.image %}<img src="{{ p.image }}" alt="" width="40" height="40">{% endif %}</td>
+      <td>{{ p.name }}</td>
+      <td class="muted">{{ (p.owner or {}).get('display_name') or '' }}</td>
+      <td class="muted">{{ p.total if p.total is not none else '' }}</td>
+      <td><form method="post" action="{{ url_for('spotify_import', spotify_id=p.id) }}"
+                onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Importing…'">
+        <button class="btn small">Import</button></form></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% elif acct and not problem %}
+  <p class="muted">No playlists found on your Spotify account.</p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,5 @@
+# The course web server (Apache) can see this folder because it sits under /var/www/html.
+# The app runs separately on port 5043, so Apache should serve nothing from here: not the code,
+# not config.py (database password), not .git. Only static/ is allowed (see static/.htaccess),
+# for the Spotify login page.
+Require all denied

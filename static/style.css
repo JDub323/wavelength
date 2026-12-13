@@ -234,3 +234,10 @@ label.era input { width: 5.5rem; }
 .flow-dot.ok { background: #fbbf24; }
 .flow-dot.rough { background: var(--danger); }
 .tag.required { border: 1px solid var(--accent); font-weight: 600; }
+
+/* spotify */
+.spotify-play { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; margin: .6rem 0; }
+.spotify-play label { display: flex; align-items: center; gap: .3rem; font-size: .9rem; }
+.spotify-perks { margin: .8rem 0 0; padding-left: 1.2rem; line-height: 1.6; }
+td.cover { width: 48px; } td.cover img { border-radius: 4px; display: block; }
+.small-link { font-size: .85rem; text-align: center; }

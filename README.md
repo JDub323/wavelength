@@ -125,6 +125,45 @@ the next, the way a DJ plans a set. Code: [flow.py](flow.py).
 
 On random 20–80 song playlists of popular tracks, smoothing cut the average transition cost by 45–60%.
 
+## Spotify account linking
+
+The **Spotify** page (top bar) links a Wavelength account to a Spotify account. Once linked:
+
+- **Import**: the Spotify page lists your Spotify playlists, and *Import* turns one into a Wavelength playlist.
+  Songs are matched to the catalog through a temporary table, in one query. First by Spotify track ID, then
+  (another release of the same song) by base title ("Song - Remastered 2011" → "Song") plus artist, preferring
+  the exact title, then the most popular version. The new playlist's vibe is learned from the matched songs: the
+  target is their average sound, and genre weights come from how many of them have each genre. Swiping then keeps
+  adding songs in that style. The catalog has ~89k songs, so not every song in a real playlist will be found.
+- **Save to Spotify** (playlist page): creates a private Spotify playlist in the Wavelength order (smoothed, if you
+  smoothed it). Saving again adds only songs that are new since last time (`playlist_exports` remembers which Spotify
+  playlist it went to). *Open in Spotify* links to it.
+- **Full songs while swiping** (Spotify Premium): *▶ Full song on my Spotify* plays the card's whole song on your
+  phone, desktop app or the web player (Spotify Connect). Tick *every card* to have each new card play there.
+  The in-page Spotify player only plays the whole song if you're logged into Spotify in that browser.
+  The browser SDK can't be used here because the app runs on plain http.
+
+How the login works: OAuth Authorization Code with PKCE, so the app only needs the Client ID (no secret). Spotify
+only redirects to `https://` addresses, and the app runs on `http://…:5043`. So Spotify sends the user to
+[static/spotify-callback.html](static/spotify-callback.html), served over https by the course web server, and that
+page forwards the code to the app's `/spotify/callback`. Tokens are stored in `spotify_accounts` and refreshed when
+they expire. Code: [spotify.py](spotify.py) (API calls) and the Spotify section of [app.py](app.py).
+
+### Setting up Spotify (once)
+
+1. The app owner logs in at https://developer.spotify.com/dashboard with a **Spotify Premium** account (required
+   for new apps since February 2026) and clicks *Create app*:
+   - Redirect URI: `https://db8.cse.nd.edu/cse30246/wavelength/Databases_Project/static/spotify-callback.html`
+   - APIs used: **Web API**
+2. Copy the app's **Client ID** into `config.py` (`SPOTIFY["client_id"]`), or start the app with
+   `SPOTIFY_CLIENT_ID=...`. The Client ID isn't secret.
+3. **User Management** (app settings): add the Spotify name and email of everyone who will link an account.
+   Apps in Spotify's Personal tier allow the owner plus **5 users**, and anyone not on the list gets an error.
+4. Run `python3 migrate_v4.py` on db8 and restart the app.
+
+For testing on a laptop, add a second redirect URI `http://127.0.0.1:5043/spotify/callback` and start the app with
+`SPOTIFY_REDIRECT_URI=http://127.0.0.1:5043/spotify/callback`, then open http://127.0.0.1:5043 (not `localhost`).
+
 ### Release years from Spotify
 
 The dataset has no release dates. [fetch_release_years.py](fetch_release_years.py) looks them up with the Spotify
@@ -151,9 +190,10 @@ python3 -m pip install --user -r requirements.txt
 mysql -u ikeating -p ikeating < migrate_vibes.sql      # vibe columns (skip if already done)
 DB_USER=ikeating python3 migrate_v2.py                  # era, release year, language columns + languages
 DB_USER=ikeating python3 migrate_v3.py                  # required genres + saved playlist order (smooth transitions)
+DB_USER=ikeating python3 migrate_v4.py                  # Spotify account linking
 ```
 
-## Schema (15 relations)
+## Schema (17 relations)
 
 | Relation | Source | What it holds |
 |---|---|---|
@@ -166,6 +206,8 @@ DB_USER=ikeating python3 migrate_v3.py                  # required genres + save
 | `playlist_tracks`, `playlist_collaborators` | app / synthetic | playlists' songs (with their smoothed order) and shared editors |
 | `playlist_genres` | app | per-playlist genre weights used in ranking, refined by swipes; `required` = only this genre |
 | `playlist_languages` | app | languages a playlist is limited to |
+| `spotify_accounts` | app | each user's linked Spotify account and its OAuth tokens |
+| `playlist_exports` | app | which Spotify playlist each user saved each Wavelength playlist to |
 | `swipes` | app / synthetic | every left/right swipe |
 | `friendships` | app / synthetic | pending/accepted friend requests |
 | `listening_history` | synthetic | plays with `ms_played` (drives the "Wrapped" stats) |
@@ -176,7 +218,7 @@ The **Database** page (`/stats`) shows the live row count of every table.
 
 Start the app with `SHOW_SQL=1` so each page shows the SQL it ran at the bottom.
 
-1. **Real data** — open **Database** (`/stats`): row counts for all 15 relations.
+1. **Real data** — open **Database** (`/stats`): row counts for all 17 relations.
 2. **Insert** — **Sign up** a new account → `INSERT INTO users …` (password shown as `<password hash>`).
 3. **Query** — **Log out**, **Log in** → `SELECT … FROM users WHERE username = %s` + hash check.
 4. **Search** — Songs tab: search an artist and filter by genre. People tab: search users. My playlists tab: search inside your playlists.
@@ -187,14 +229,15 @@ Start the app with `SHOW_SQL=1` so each page shows the SQL it ran at the bottom.
    Raise *Exploration* to see "exploring" cards.
 8. **Smooth transitions** — on a playlist with 10+ songs, note the red dots, click *Smooth transitions*, and the
    flash shows the average transition cost and rough-transition count before → after.
-9. **Update / delete** — rename the playlist or change its vibe, remove a song, delete the playlist.
-10. Log in as a seeded user to show **Your Wrapped** and the **friends feed**.
+9. **Spotify** — on the Spotify page, link an account (must be on the app's user list), import a playlist and show
+   the "N of M songs matched" message. Then *Save to Spotify* a smoothed playlist and *Open in Spotify*.
+10. **Update / delete** — rename the playlist or change its vibe, remove a song, delete the playlist.
+11. Log in as a seeded user to show **Your Wrapped** and the **friends feed**.
 
 All queries are parameterized (`%s` placeholders), so input like `' OR 1=1 --` is harmless.
 
 ## Still planned
 
-1. **Spotify OAuth + playlist export** — "Log in with Spotify"; push a finished playlist to the user's Spotify account.
-2. **In-app playback** — Spotify Web Playback SDK for auto-play on each new card (needs Spotify Premium).
-3. **Collaborative playlists** — invite friends (`playlist_collaborators`), see who added each song.
-4. **Real listening stats** — import recently-played from Spotify into `listening_history`.
+1. **In-browser full-song playback** — the Web Playback SDK needs the app served over https.
+2. **Collaborative playlists** — invite friends (`playlist_collaborators`), see who added each song.
+3. **Real listening stats** — import recently-played from Spotify into `listening_history`.

@@ -7,12 +7,14 @@ import functools
 import os
 import random
 import re
+from datetime import datetime
 
 import pymysql
-from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import flow
+import spotify
 import vibes
 from config import DB
 
@@ -497,7 +499,10 @@ def playlist(playlist_id):
     return render_template("playlist.html", pl=pl, tracks=tracks, collaborators=collaborators, genres=genres,
                            top_genres=top_genres, suggestions=recommend(pl, limit=10),
                            languages=available_languages(), chosen_languages=playlist_languages(playlist_id),
-                           years_loaded=years_loaded(), flow_summary=flow_summary, rough=flow.ROUGH)
+                           years_loaded=years_loaded(), flow_summary=flow_summary, rough=flow.ROUGH,
+                           spotify_linked=spotify_link() is not None, spotify_export=query(
+                               "SELECT spotify_playlist_id FROM playlist_exports WHERE playlist_id = %s AND user_id = %s",
+                               (playlist_id, session["user_id"]), one=True))
 
 
 @app.route("/playlists/<int:playlist_id>/edit", methods=["POST"])
@@ -620,7 +625,7 @@ def swipe(playlist_id):
         SELECT COALESCE(SUM(liked), 0) AS rights, COALESCE(SUM(NOT liked), 0) AS lefts FROM swipes
         WHERE user_id = %s AND playlist_id = %s""", (uid, playlist_id), one=True)
     return render_template("swipe.html", pl=pl, track=track, counts=counts,
-                           exploring=exploring, exploration=exploration)
+                           exploring=exploring, exploration=exploration, spotify_linked=spotify_link() is not None)
 
 
 @app.route("/playlists/<int:playlist_id>/finish")
@@ -643,6 +648,298 @@ def set_exploration():
     if request.headers.get("X-Requested-With") == "fetch":
         return "", 204
     return redirect(request.referrer or url_for("home"))
+
+
+# ---------------------------------------------------------------- Spotify: link accounts, import, export, play
+IMPORT_MAX = 1000     # songs read from one Spotify playlist
+SPOTIFY_ID_RE = re.compile(r"^[0-9A-Za-z]{22}$")
+
+
+class SpotifyNotLinked(Exception):
+    pass
+
+
+def spotify_link():
+    """The current user's linked Spotify account row, or None."""
+    return query("SELECT * FROM spotify_accounts WHERE user_id = %s", (session["user_id"],), one=True)
+
+
+def spotify_token():
+    """A working access token for the current user, refreshed if it has expired."""
+    acct = spotify_link()
+    if acct is None:
+        raise SpotifyNotLinked()
+    if acct["expires_at"] > datetime.now():
+        return acct["access_token"]
+    try:
+        tokens = spotify.refresh(acct["refresh_token"])
+    except spotify.SpotifyError as e:
+        if e.status in (400, 401):  # refresh token revoked or expired: the link is gone
+            execute("DELETE FROM spotify_accounts WHERE user_id = %s", (session["user_id"],))
+            raise SpotifyNotLinked()
+        raise
+    execute("UPDATE spotify_accounts SET access_token = %s, refresh_token = %s, expires_at = %s WHERE user_id = %s",
+            (tokens["access_token"], tokens["refresh_token"], datetime.fromtimestamp(tokens["expires_at"]),
+             session["user_id"]))
+    return tokens["access_token"]
+
+
+def spotify_problem(e):
+    """A friendly sentence for a Spotify failure."""
+    if isinstance(e, SpotifyNotLinked):
+        return "Link your Spotify account first (Spotify page)."
+    msg = str(e)
+    if e.status == 401:
+        return "Your Spotify login expired. Unlink and link your Spotify account again."
+    if e.status == 403 and ("premium" in msg.lower() or e.reason == "PREMIUM_REQUIRED"):
+        return "Playing full songs needs Spotify Premium."
+    if e.status == 403:
+        return (f"Spotify said no ({msg}). The app is in Spotify's Personal tier: every user has to be added "
+                "under User Management in the app's Spotify dashboard.")
+    if e.status == 429:
+        return "Spotify is rate-limiting the app. Try again in a minute."
+    return f"Spotify error: {msg}"
+
+
+@app.route("/spotify")
+@login_required
+def spotify_page():
+    acct, playlists, problem = spotify_link(), [], None
+    if acct:
+        try:
+            playlists = spotify.paged(spotify_token(), "/me/playlists", {"limit": 50}, 200)
+            for p in playlists:
+                p["total"] = spotify.playlist_total(p)
+                p["image"] = (p.get("images") or [{}])[0].get("url") if p.get("images") else None
+        except (spotify.SpotifyError, SpotifyNotLinked) as e:
+            problem = spotify_problem(e)
+            acct = spotify_link()
+    return render_template("spotify.html", acct=acct, playlists=playlists, problem=problem,
+                           configured=spotify.configured())
+
+
+@app.route("/spotify/link")
+@login_required
+def spotify_link_start():
+    if not spotify.configured():
+        flash("Spotify isn't set up yet: put the app's Client ID in config.py (see README).", "error")
+        return redirect(url_for("spotify_page"))
+    state, verifier, url = spotify.new_login()
+    session["spotify_state"], session["spotify_verifier"] = state, verifier
+    return redirect(url)
+
+
+@app.route("/spotify/callback")
+@login_required
+def spotify_callback():
+    state, verifier = session.pop("spotify_state", None), session.pop("spotify_verifier", None)
+    if request.args.get("error"):
+        flash(f"Spotify linking cancelled ({request.args['error']}).", "error")
+        return redirect(url_for("spotify_page"))
+    if not state or request.args.get("state") != state or not request.args.get("code"):
+        flash("That Spotify login didn't match this session. Try linking again.", "error")
+        return redirect(url_for("spotify_page"))
+    try:
+        tokens = spotify.exchange_code(request.args["code"], verifier)
+        me = spotify.call(tokens["access_token"], "GET", "/me")
+    except spotify.SpotifyError as e:
+        flash(spotify_problem(e), "error")
+        return redirect(url_for("spotify_page"))
+    account_id = me.get("account_id") or me["id"]  # Spotify asks apps to link on account_id since May 2026
+    taken = query("SELECT user_id FROM spotify_accounts WHERE spotify_account_id = %s AND user_id <> %s",
+                  (account_id, session["user_id"]), one=True)
+    if taken:
+        flash("That Spotify account is already linked to another Wavelength account.", "error")
+        return redirect(url_for("spotify_page"))
+    execute("""INSERT INTO spotify_accounts (user_id, spotify_account_id, display_name, access_token, refresh_token,
+                                             expires_at, scopes) VALUES (%s, %s, %s, %s, %s, %s, %s)
+               ON DUPLICATE KEY UPDATE spotify_account_id = VALUES(spotify_account_id),
+                   display_name = VALUES(display_name), access_token = VALUES(access_token),
+                   refresh_token = VALUES(refresh_token), expires_at = VALUES(expires_at), scopes = VALUES(scopes)""",
+            (session["user_id"], account_id, (me.get("display_name") or me.get("id") or "")[:255],
+             tokens["access_token"], tokens.get("refresh_token"), datetime.fromtimestamp(tokens["expires_at"]),
+             tokens.get("scope", "")[:512]))
+    flash(f"Linked Spotify account {me.get('display_name') or me.get('id')}.", "ok")
+    return redirect(url_for("spotify_page"))
+
+
+@app.route("/spotify/unlink", methods=["POST"])
+@login_required
+def spotify_unlink():
+    execute("DELETE FROM spotify_accounts WHERE user_id = %s", (session["user_id"],))
+    flash("Unlinked your Spotify account.", "ok")
+    return redirect(url_for("spotify_page"))
+
+
+def _base_title(name):
+    """'Song - Remastered 2011' / 'Song (feat. X)' -> 'Song', for matching other releases of the same song."""
+    return re.split(r" - | \(| \[", name or "", maxsplit=1)[0].strip()
+
+
+def _like_escape(text):
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def match_catalog(songs):
+    """Find Spotify songs in our catalog. songs: [(position, spotify_id, title, first artist)].
+    Returns {position: (track_id, exact)}. Two passes in one query, through a temporary table:
+      1. the same Spotify track ID;
+      2. otherwise the same song on another release: same base title (ignoring " - Remastered", " (feat. ...)")
+         by the same artist, preferring the exact title, then the most popular version.
+    The catalog has ~89k songs, so plenty of a real playlist won't be in it."""
+    db = get_db()
+    with db.cursor() as cur:
+        cur.execute("DROP TEMPORARY TABLE IF EXISTS tmp_import")
+        cur.execute("""CREATE TEMPORARY TABLE tmp_import (
+                           pos        INT PRIMARY KEY,
+                           spotify_id CHAR(22) CHARACTER SET ascii COLLATE ascii_bin,
+                           name       VARCHAR(512),
+                           base_name  VARCHAR(512),
+                           like_dash  VARCHAR(600),
+                           like_paren VARCHAR(600),
+                           artist     VARCHAR(512)
+                       ) DEFAULT CHARSET=utf8mb4""")
+        cur.executemany("INSERT INTO tmp_import VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                        [(pos, sid, name[:512], _base_title(name)[:512], _like_escape(_base_title(name)) + " - %",
+                          _like_escape(_base_title(name)) + " (%", artist[:512]) for pos, sid, name, artist in songs])
+    rows = query("""
+        SELECT x.pos, e.track_id IS NOT NULL AS exact,
+               COALESCE(e.track_id, (
+                   SELECT t.track_id
+                   FROM artists a
+                   JOIN track_artists ta ON ta.artist_id = a.artist_id
+                   JOIN tracks t ON t.track_id = ta.track_id
+                   WHERE a.name = x.artist
+                     AND (t.name = x.name OR t.name = x.base_name
+                          OR t.name LIKE x.like_dash OR t.name LIKE x.like_paren)
+                   ORDER BY t.name = x.name DESC, t.popularity DESC
+                   LIMIT 1)) AS track_id
+        FROM tmp_import x
+        LEFT JOIN tracks e ON e.track_id = x.spotify_id
+        ORDER BY x.pos""")
+    return {r["pos"]: (r["track_id"], bool(r["exact"])) for r in rows if r["track_id"]}
+
+
+@app.route("/spotify/import/<spotify_id>", methods=["POST"])
+@login_required
+def spotify_import(spotify_id):
+    """Copy a Spotify playlist into Wavelength: its songs that are in our catalog, in order, and a vibe
+    (target + genre weights) learned from them, so swiping continues in the same style."""
+    if not SPOTIFY_ID_RE.match(spotify_id):
+        abort(404)
+    try:
+        token = spotify_token()
+        info = spotify.call(token, "GET", f"/playlists/{spotify_id}")
+        entries = spotify.paged(token, f"/playlists/{spotify_id}/items", {"limit": 100}, IMPORT_MAX)
+    except (spotify.SpotifyError, SpotifyNotLinked) as e:
+        flash(spotify_problem(e), "error")
+        return redirect(url_for("spotify_page"))
+    songs = [(i, t["id"], t.get("name") or "", ((t.get("artists") or [{}])[0] or {}).get("name") or "")
+             for i, t in enumerate(filter(None, map(spotify.track_of, entries)))]
+    found = match_catalog(songs) if songs else {}
+    order = list(dict.fromkeys(found[pos][0] for pos in sorted(found)))  # keep Spotify's order, drop repeats
+    if not order:
+        flash(f"None of the {len(songs)} songs in '{info.get('name')}' are in the Wavelength catalog.", "error")
+        return redirect(url_for("spotify_page"))
+
+    name = (info.get("name") or "Spotify playlist")[:100]
+    playlist_id = execute("""INSERT INTO playlists (owner_id, name, description, vibe_matches, spotify_source_id)
+                             VALUES (%s, %s, %s, %s, %s)""",
+                          (session["user_id"], name, "Imported from Spotify",
+                           f"learned from {len(order)} imported songs", spotify_id))
+    execute("INSERT INTO playlist_tracks (playlist_id, track_id, added_by, position) VALUES "
+            + ", ".join(["(%s, %s, %s, %s)"] * len(order)),
+            [x for i, tid in enumerate(order) for x in (playlist_id, tid, session["user_id"], i)])
+    # the vibe: the average sound of the imported songs ...
+    cols = ", ".join(f"AVG(t.{f}) AS {f}" for f in vibes.FEATURES)
+    sets = ", ".join(f"p.target_{f} = a.{f}" for f in vibes.FEATURES)
+    execute(f"""UPDATE playlists p
+                JOIN (SELECT {cols} FROM playlist_tracks pt JOIN tracks t ON t.track_id = pt.track_id
+                      WHERE pt.playlist_id = %s AND t.tempo > 0) a
+                SET {sets} WHERE p.playlist_id = %s""", (playlist_id, playlist_id))
+    # ... and their genres, weighted by how many of the songs have each (30% of the songs = full weight)
+    execute("""INSERT INTO playlist_genres (playlist_id, genre_id, weight)
+               SELECT pt.playlist_id, tg.genre_id, LEAST(1.0, COUNT(*) / (0.3 * %s))
+               FROM playlist_tracks pt JOIN track_genres tg ON tg.track_id = pt.track_id
+               WHERE pt.playlist_id = %s
+               GROUP BY pt.playlist_id, tg.genre_id
+               HAVING COUNT(*) >= GREATEST(2, 0.1 * %s)""", (len(order), playlist_id, len(order)))
+    exact = sum(1 for pos in found if found[pos][1])
+    repeats = len(found) - len(order)
+    flash(f"Imported '{name}': {len(found)} of {len(songs)} songs are in the Wavelength catalog "
+          f"({exact} exact, {len(found) - exact} matched by title and artist"
+          + (f", {repeats} repeat{'s' if repeats != 1 else ''} dropped" if repeats else "") + "). "
+          "Its vibe is set from those songs, so swiping adds more like them.", "ok")
+    return redirect(url_for("playlist", playlist_id=playlist_id))
+
+
+@app.route("/playlists/<int:playlist_id>/spotify/export", methods=["POST"])
+@login_required
+def spotify_export(playlist_id):
+    """Save the playlist to the user's Spotify, in its (smoothed) order. Exporting again adds songs that
+    are new since last time to the same Spotify playlist."""
+    pl = playlist_or_404(playlist_id)
+    ids = [r["track_id"] for r in query("""
+        SELECT track_id FROM playlist_tracks WHERE playlist_id = %s
+        ORDER BY position IS NULL, position, added_at DESC""", (playlist_id,))]
+    if not ids:
+        flash("The playlist is empty.", "error")
+        return redirect(url_for("playlist", playlist_id=playlist_id))
+    try:
+        token = spotify_token()
+        prev = query("SELECT spotify_playlist_id FROM playlist_exports WHERE playlist_id = %s AND user_id = %s",
+                     (playlist_id, session["user_id"]), one=True)
+        sp_id, already = prev and prev["spotify_playlist_id"], set()
+        if sp_id:
+            try:
+                already = {t["id"] for t in map(spotify.track_of, spotify.paged(
+                    token, f"/playlists/{sp_id}/items", {"limit": 100}, 10000)) if t}
+            except spotify.SpotifyError as e:
+                if e.status not in (403, 404):
+                    raise
+                sp_id = None  # deleted (or no longer ours) on Spotify: make a new one
+        if not sp_id:
+            about = f"Made with Wavelength. Vibe: {pl['vibe_prompt']}" if pl["vibe_prompt"] else "Made with Wavelength"
+            sp_id = spotify.call(token, "POST", "/me/playlists",
+                                 body={"name": pl["name"], "description": about[:300], "public": False})["id"]
+            execute("""INSERT INTO playlist_exports (playlist_id, user_id, spotify_playlist_id) VALUES (%s, %s, %s)
+                       ON DUPLICATE KEY UPDATE spotify_playlist_id = VALUES(spotify_playlist_id),
+                                               exported_at = CURRENT_TIMESTAMP""",
+                    (playlist_id, session["user_id"], sp_id))
+        new = [tid for tid in ids if tid not in already]
+        for i in range(0, len(new), 100):
+            spotify.call(token, "POST", f"/playlists/{sp_id}/items",
+                         body={"uris": [f"spotify:track:{tid}" for tid in new[i:i + 100]]})
+    except (spotify.SpotifyError, SpotifyNotLinked) as e:
+        flash(spotify_problem(e), "error")
+        return redirect(url_for("playlist", playlist_id=playlist_id))
+    flash(f"Saved to Spotify: {len(new)} song{'s' if len(new) != 1 else ''} added"
+          + (f" ({len(already)} were already there)." if already else "."), "ok")
+    return redirect(url_for("playlist", playlist_id=playlist_id))
+
+
+@app.route("/spotify/play", methods=["POST"])
+@login_required
+def spotify_play():
+    """Play a whole song on the user's own Spotify (phone, desktop app or web player). Needs Premium."""
+    track_id = request.form.get("track_id", "")
+    if not SPOTIFY_ID_RE.match(track_id):
+        abort(400)
+    body = {"uris": [f"spotify:track:{track_id}"]}
+    try:
+        token = spotify_token()
+        try:
+            spotify.call(token, "PUT", "/me/player/play", body=body)
+        except spotify.SpotifyError as e:
+            if e.status != 404:  # 404 = no active device: wake the first one Spotify knows about
+                raise
+            devices = (spotify.call(token, "GET", "/me/player/devices") or {}).get("devices") or []
+            if not devices:
+                return jsonify(ok=False, message="Open Spotify on your phone or computer, then press play again.")
+            spotify.call(token, "PUT", "/me/player/play", {"device_id": devices[0]["id"]}, body)
+    except (spotify.SpotifyError, SpotifyNotLinked) as e:
+        return jsonify(ok=False, message=spotify_problem(e))
+    return jsonify(ok=True, message="Playing on your Spotify.")
 
 
 # ---------------------------------------------------------------- search (SELECT ... list results)

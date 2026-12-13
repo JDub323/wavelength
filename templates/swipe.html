@@ -21,11 +21,21 @@
         el,
         { uri: 'spotify:track:' + el.dataset.trackId, width: '100%', height: 80 },
         (controller) => {
-          controller.addListener('ready', () => controller.play());
+          // with "play full songs on my Spotify" on, the user's own Spotify plays instead of this preview
+          if (localStorage.getItem('wl-spotify-autoplay') !== '1') {
+            controller.addListener('ready', () => controller.play());
+          }
         }
       );
     };
   </script>
+    {% endif %}
+    {% if spotify_linked %}
+    <div class="spotify-play">
+      <button type="button" class="btn small" id="sp-play" data-track-id="{{ track.track_id }}">▶ Full song on my Spotify</button>
+      <label class="muted"><input type="checkbox" id="sp-auto"> every card</label>
+      <span id="sp-msg" class="muted"></span>
+    </div>
     {% endif %}
     <div class="meters">
       {% for label, f in [('Energy', 'energy'), ('Mood', 'valence'), ('Dance', 'danceability'), ('Acoustic', 'acousticness')] %}
@@ -67,5 +77,25 @@
   slider.addEventListener('change', () => {
     fetch(form.action, { method: 'POST', body: new FormData(form), headers: { 'X-Requested-With': 'fetch' } });
   });
+  // play the whole song on the user's own Spotify device (Spotify Connect; needs Premium)
+  const playBtn = document.getElementById('sp-play');
+  if (playBtn) {
+    const auto = document.getElementById('sp-auto'), msg = document.getElementById('sp-msg');
+    const play = () => {
+      const body = new FormData();
+      body.append('track_id', playBtn.dataset.trackId);
+      msg.textContent = '…';
+      fetch('{{ url_for('spotify_play') }}', { method: 'POST', body })
+        .then(r => r.json()).then(r => { msg.textContent = r.message; })
+        .catch(() => { msg.textContent = 'Could not reach the app.'; });
+    };
+    playBtn.addEventListener('click', play);
+    auto.checked = localStorage.getItem('wl-spotify-autoplay') === '1';
+    auto.addEventListener('change', () => {
+      localStorage.setItem('wl-spotify-autoplay', auto.checked ? '1' : '0');
+      if (auto.checked) play();
+    });
+    if (auto.checked) play();
+  }
 </script>
 {% endblock %}
