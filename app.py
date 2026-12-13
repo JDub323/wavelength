@@ -656,16 +656,16 @@ def accept_friend(user_id):
 
 
 # ---------------------------------------------------------------- database stats (proves "real data")
-@app.route("/stats")
-def stats():
-    tables = [r["name"] for r in query("""
-        SELECT table_name AS name FROM information_schema.tables
-        WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY table_name""")]
-    counts = [(t, query(f"SELECT COUNT(*) AS n FROM `{t}`", one=True)["n"]) for t in tables]
-    top_genres = query("""
-        SELECT g.name, COUNT(*) AS n FROM track_genres tg JOIN genres g ON g.genre_id = tg.genre_id
-        GROUP BY g.genre_id ORDER BY n DESC LIMIT 10""")
-    return render_template("stats.html", counts=counts, total=sum(n for _, n in counts), top_genres=top_genres)
+# @app.route("/stats")
+# def stats():
+#     tables = [r["name"] for r in query("""
+#         SELECT table_name AS name FROM information_schema.tables
+#         WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY table_name""")]
+#     counts = [(t, query(f"SELECT COUNT(*) AS n FROM `{t}`", one=True)["n"]) for t in tables]
+#     top_genres = query("""
+#         SELECT g.name, COUNT(*) AS n FROM track_genres tg JOIN genres g ON g.genre_id = tg.genre_id
+#         GROUP BY g.genre_id ORDER BY n DESC LIMIT 10""")
+#     return render_template("stats.html", counts=counts, total=sum(n for _, n in counts), top_genres=top_genres)
 
 
 @app.template_filter("mmss")

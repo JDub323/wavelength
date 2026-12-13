@@ -2,7 +2,7 @@
 {% block title %}Sign up · Wavelength{% endblock %}
 {% block content %}
 <div class="auth">
-  <h1>Create an account</h1>
+  <h1 class="white">Create an account</h1>
   <form method="post" class="card">
     <label>Username <input name="username" value="{{ request.form.username }}" pattern="[A-Za-z0-9_]{3,30}"
                            title="3-30 letters, numbers or underscores" autocomplete="username" required autofocus></label>
@@ -11,6 +11,6 @@
     <label>Confirm password <input name="confirm" type="password" minlength="6" autocomplete="new-password" required></label>
     <button class="btn" type="submit">Sign up</button>
   </form>
-  <p class="muted">Already have an account? <a href="{{ url_for('login') }}">Log in</a></p>
+  <p class="white">Already have an account? <a class="white underline" href="{{ url_for('login') }}">Log in</a></p>
 </div>
 {% endblock %}

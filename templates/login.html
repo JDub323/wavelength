@@ -2,13 +2,13 @@
 {% block title %}Log in · Wavelength{% endblock %}
 {% block content %}
 <div class="auth">
-  <h1>Log in</h1>
-  <p class="muted">Swipe your way to the perfect playlist.</p>
+  <h1 class="white">Log in</h1>
+  <p class="white">Swipe your way to the perfect playlist.</p>
   <form method="post" class="card">
     <label>Username <input name="username" autocomplete="username" required autofocus></label>
     <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
     <button class="btn" type="submit">Log in</button>
   </form>
-  <p class="muted">New here? <a href="{{ url_for('signup') }}">Create an account</a></p>
+  <p class="white">New here? <a class="white underline"href="{{ url_for('signup') }}">Create an account</a></p>
 </div>
 {% endblock %}

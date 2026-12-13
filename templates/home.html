@@ -2,7 +2,7 @@
 {% from "_macros.html" import language_picker, language_picker_script %}
 {% block content %}
 {% if requests_in %}
-<section class="card">
+<section class="card accent-green">
   <h2>Friend requests</h2>
   {% for r in requests_in %}
     <div class="row">
@@ -16,7 +16,7 @@
 {% endif %}
 
 <div class="grid">
-  <section class="card">
+  <section class="card accent-blue">
     <h2>Your playlists</h2>
     <form method="post" action="{{ url_for('create_playlist') }}" class="create-form">
       <div class="inline">
@@ -44,7 +44,7 @@
     {% endfor %}
   </section>
 
-  <section class="card wrapped">
+  <section class="card wrapped accent-cyan">
     <h2>Your Wrapped</h2>
     {% if wrapped.plays %}
       <div class="big">{{ '{:,}'.format(wrapped.minutes) }} <small>minutes · {{ wrapped.plays }} plays</small></div>
@@ -75,7 +75,7 @@
   {% endif %}
 </section> #} -->
 
-<section class="card">
+<section class="card accent-green">
   <h2>Friends</h2>
   {% for f in friends %}
     <div class="row">

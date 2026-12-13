@@ -23,7 +23,8 @@ FEATURES = {
     "instrumentalness": 0.5,
     "tempo": 0.4,
 }
-BOUNDS = {f: (0.0, 1.0) for f in FEATURES} | {"tempo": (40.0, 220.0)}
+#BOUNDS = {f: (0.0, 1.0) for f in FEATURES} | {"tempo": (40.0, 220.0)}
+BOUNDS = {**{f: (0.0, 1.0) for f in FEATURES}, "tempo": (40.0, 220.0)}
 
 GENRE_BONUS = 1.5       # score bonus for a genre with weight 1.0
 POPULARITY_BONUS = 1.2  # score bonus for popularity 100

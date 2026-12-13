@@ -19,7 +19,7 @@
   <button class="btn">Search</button>
 </form>
 
-{% if q or genre %}<p class="muted">{{ results|length }} result{{ 's' if results|length != 1 }}{% if results|length >= 50 %} (showing first {{ results|length }}){% endif %}</p>{% endif %}
+{% if q or genre %}<p class="white">{{ results|length }} result{{ 's' if results|length != 1 }}{% if results|length >= 50 %} (showing first {{ results|length }}){% endif %}</p>{% endif %}
 
 {% if kind == 'tracks' and results %}
 <table>
