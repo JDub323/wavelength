@@ -57,7 +57,7 @@ def query(sql, params=(), one=False):
     with get_db().cursor() as cur:
         cur.execute(sql, params)
         rows = cur.fetchall()
-    return (rows[0] if rows else None) if one else rows
+    return (rows[0] if rows else None) if one else list(rows)
 
 
 def execute(sql, params=()):
