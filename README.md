@@ -140,6 +140,8 @@ profiles). The page summarizes "your songs": every song you added to a playlist,
 - **Listening**: minutes, plays, most played song, and when you listen most (night owl / early bird ...).
 - **Swiping**: share of songs kept (picky / balanced / an easy crowd), most skipped genre, latest find.
 
+The home page's **Your Wrapped** card is a preview of this (personality, top genres and artists).
+
 Playlists can be deleted from the home page (✕ next to playlists you own) or from the playlist's page.
 
 ## Spotify account linking

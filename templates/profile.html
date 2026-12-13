@@ -2,6 +2,11 @@
 {% block title %}@{{ user.username }} · Wavelength{% endblock %}
 {% block content %}
 {% set c = counts %}
+{# you / your on your own page; the person's name on a friend's page #}
+{% set name = user.display_name or user.username %}
+{% set poss = 'Your' if own else name ~ '’s' %}
+{% set poss_lower = 'your' if own else poss %}
+{% set they_are = 'you are' if own else name ~ ' is' %}
 <section class="card profile-head">
   <div class="avatar">{{ (user.display_name or user.username)[:1]|upper }}</div>
   <div>
@@ -18,18 +23,18 @@
 </section>
 
 {% if not n_songs and not c.swipes %}
-  <section class="card"><p>{{ 'Your' if own else 'Their' }} Wrapped fills in with swiping and saving songs.
+  <section class="card"><p>{{ poss }} Wrapped fills in with swiping and saving songs.
     {% if own %}<a href="{{ url_for('home') }}">Make a playlist and start swiping →</a>{% endif %}</p></section>
 {% else %}
 
 <div class="wrapped-grid">
   {% if personality %}
   <section class="wcard w-hero">
-    <span class="kicker">{{ 'Your' if own else 'Their' }} listening personality</span>
+    <span class="kicker">{{ poss }} listening personality</span>
     <div class="huge">{{ personality[0] }}</div>
-    <p>{{ 'You go' if own else 'They go' }} for music that's {{ personality[1] }}.
-       {{ 'Your' if own else 'Their' }} vibe is closest to <b>{{ vibe }}</b>.</p>
-    <p class="headline">{{ headline }}.</p>
+    <p>{{ 'You go' if own else name ~ ' goes' }} for music that's {{ personality[1] }}.
+       {{ poss }} vibe is closest to <b>{{ vibe }}</b>.</p>
+    <p class="headline">{{ poss }} music is {{ headline }} of songs.</p>
   </section>
   {% endif %}
 
@@ -50,7 +55,7 @@
 
   {% if sound %}
   <section class="wcard w-wide">
-    <span class="kicker">{{ 'Your' if own else 'Their' }} sound</span>
+    <span class="kicker">{{ poss }} sound</span>
     <p class="foot">The average of {{ n_songs }} songs, against the whole catalog (▏ = average song).</p>
     <div class="sound-bars">
       {% for s in sound %}
@@ -70,7 +75,7 @@
   <section class="wcard w-cyan">
     <span class="kicker">Listening</span>
     <div class="huge">{{ '{:,}'.format(c.minutes) }}<small> minutes</small></div>
-    <p>{{ '{:,}'.format(c.plays) }} plays{% if listener %} · {{ 'you are' if own else 'they are' }} {{ listener }}{% endif %}</p>
+    <p>{{ '{:,}'.format(c.plays) }} plays{% if listener %} · {{ they_are }} {{ listener }}{% endif %}</p>
     {% if top_song %}<p class="foot">Most played: <b>{{ top_song.name }}</b> by {{ top_song.artists }} ({{ top_song.minutes }} min)</p>{% endif %}
   </section>
   {% endif %}
@@ -79,7 +84,7 @@
   <section class="wcard w-pink">
     <span class="kicker">Swiping</span>
     <div class="huge">{{ swiper[0] }}%<small> kept</small></div>
-    <p>{{ c.likes }} of {{ c.swipes }} songs swiped right: {{ 'you are' if own else 'they are' }} <b>{{ swiper[1] }}</b>.</p>
+    <p>{{ c.likes }} of {{ c.swipes }} songs swiped right: {{ they_are }} <b>{{ swiper[1] }}</b>.</p>
     {% if skipped_genre %}<p class="foot">Most skipped: <b>{{ skipped_genre.name }}</b> ({{ skipped_genre.skips }} of {{ skipped_genre.n }})</p>{% endif %}
     {% if latest_like %}<p class="foot">Latest find: <b>{{ latest_like.name }}</b> by {{ latest_like.artists }}</p>{% endif %}
   </section>
@@ -89,7 +94,7 @@
   <section class="wcard w-amber">
     <span class="kicker">Favorite era</span>
     <div class="huge">{{ decade.decade|int }}s</div>
-    <p>{{ decade.n }} of {{ 'your' if own else 'their' }} songs are from the {{ decade.decade|int }}s.</p>
+    <p>{{ decade.n }} of {{ poss_lower }} songs are from the {{ decade.decade|int }}s.</p>
   </section>
   {% endif %}
 </div>

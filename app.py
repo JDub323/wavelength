@@ -195,23 +195,7 @@ def home():
         GROUP BY p.playlist_id
         ORDER BY p.created_at DESC""", (uid, uid, uid))
 
-    wrapped = query("""
-        SELECT COUNT(*) AS plays, COALESCE(SUM(ms_played), 0) DIV 60000 AS minutes
-        FROM listening_history WHERE user_id = %s""", (uid,), one=True)
-    top_genres = query("""
-        SELECT g.name, SUM(lh.ms_played) DIV 60000 AS minutes
-        FROM listening_history lh
-        JOIN track_genres tg ON tg.track_id = lh.track_id
-        JOIN genres g ON g.genre_id = tg.genre_id
-        WHERE lh.user_id = %s
-        GROUP BY g.genre_id ORDER BY minutes DESC LIMIT 5""", (uid,))
-    top_artists = query("""
-        SELECT a.name, COUNT(*) AS plays
-        FROM listening_history lh
-        JOIN track_artists ta ON ta.track_id = lh.track_id
-        JOIN artists a ON a.artist_id = ta.artist_id
-        WHERE lh.user_id = %s
-        GROUP BY a.artist_id ORDER BY plays DESC LIMIT 5""", (uid,))
+    wrapped = profile_data(uid)  # preview of the profile page's Wrapped
 
     # minutes per (friend, genre); the top genre per friend is picked below
     friend_rows = query("""
@@ -252,8 +236,7 @@ def home():
         JOIN users u ON u.user_id = f.user_id
         WHERE f.friend_id = %s AND f.status = 'pending'""", (uid,))
     genres = query("SELECT genre_id, name FROM genres ORDER BY name")
-    return render_template("home.html", playlists=playlists, wrapped=wrapped, top_genres=top_genres,
-                           top_artists=top_artists, friends=friends, requests_in=requests_in,
+    return render_template("home.html", playlists=playlists, wrapped=wrapped, friends=friends, requests_in=requests_in,
                            genres=genres, languages=available_languages())
 
 
@@ -1087,8 +1070,8 @@ def profile_data(uid):
         # the headline fact: the feature where you're furthest from the middle of the catalog
         f = max(vibes.FEATURES, key=lambda f: abs(pct[f] - 50))
         more, less = SOUND_WORDS[f]
-        d["headline"] = (f"Your music is {more} than {pct[f]}% of songs" if pct[f] >= 50
-                         else f"Your music is {less} than {100 - pct[f]}% of songs")
+        # (the page adds "Your music is" / "JJ's music is")
+        d["headline"] = f"{more} than {pct[f]}%" if pct[f] >= 50 else f"{less} than {100 - pct[f]}%"
         d["personality"] = personality(pct["energy"], pct["valence"])
         # your vibe: the reference vibe (vibes.ANCHORS) closest to your average sound
         z = lambda f, v: (v - stats[f][0]) / stats[f][1]
