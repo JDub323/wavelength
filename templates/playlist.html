@@ -99,7 +99,8 @@
     <tr>
       <td class="flow-col">{% if t.flow is not none %}<span class="flow-dot {{ 'smooth' if t.flow <= rough / 2 else ('ok' if t.flow <= rough else 'rough') }}"
           title="transition cost {{ '%.1f'|format(t.flow) }}"></span>{% endif %}</td>
-      <td>{{ t.name }}</td><td>{{ t.artists }}</td><td class="muted">{{ t.album }}</td>
+      <td>{{ t.name }}{% if not t.has_audio %} <span class="tag" title="Not in the dataset: no audio data, so it doesn't shape the vibe or smoothing">no audio data</span>{% endif %}</td>
+      <td>{{ t.artists }}</td><td class="muted">{{ t.album or '' }}</td>
       <td class="muted">{{ t.camelot or '' }}</td><td class="muted">{{ t.tempo|round|int if t.tempo else '' }}</td>
       <td class="muted">{{ t.release_year or '' }}</td>
       <td>{{ t.duration_ms|mmss }}</td><td class="muted">@{{ t.added_by }}</td>

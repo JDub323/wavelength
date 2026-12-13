@@ -71,6 +71,8 @@ CREATE TABLE tracks (
     time_signature   TINYINT,
     release_year     SMALLINT,          -- from the Spotify API (fetch_release_years.py), NULL until fetched
     language         VARCHAR(20),       -- inferred from title script + genre (the dataset has no language field)
+    source           ENUM('dataset', 'spotify') NOT NULL DEFAULT 'dataset',  -- 'spotify': added by a playlist
+                                        -- import, no audio features (NULL), so never ranked or averaged
     FOREIGN KEY (album_id) REFERENCES albums(album_id),
     INDEX idx_tracks_name (name(100)),
     INDEX idx_tracks_popularity (popularity),

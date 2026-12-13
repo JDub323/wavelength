@@ -475,7 +475,7 @@ def playlist(playlist_id):
     pl = ensure_target(playlist_or_404(playlist_id))
     tracks = query(f"""
         SELECT t.track_id, t.name, al.name AS album, t.popularity, t.duration_ms, t.release_year,
-               t.tempo, {flow.camelot_label_sql('t')} AS camelot,
+               t.tempo, t.tempo > 0 AS has_audio, {flow.camelot_label_sql('t')} AS camelot,
                {ARTISTS_OF} AS artists, u.username AS added_by, pt.added_at
         FROM playlist_tracks pt
         JOIN tracks t ON t.track_id = pt.track_id
@@ -551,14 +551,19 @@ def smooth_playlist(playlist_id):
         flash("Add at least 3 songs before smoothing.", "error")
         return redirect(url_for("playlist", playlist_id=playlist_id))
     cost = flow.cost_matrix(query(*flow.cost_sql(playlist_id)))
-    order, method = flow.best_order(current, cost)
+    scored = {a for a, _ in cost}
+    unscored = [tid for tid in current if tid not in scored]  # no audio data: can't be placed, so they go last
+    order, method = flow.best_order([tid for tid in current if tid in scored], cost)
+    order += unscored
     execute("UPDATE playlist_tracks SET position = CASE track_id "
             + " ".join(["WHEN %s THEN %s"] * len(order)) + " END WHERE playlist_id = %s",
             [x for i, tid in enumerate(order) for x in (tid, i)] + [playlist_id])
     before, after = flow.summary(current, cost), flow.summary(order, cost)
     flash(f"Smoothed {len(order)} songs ({'exact' if method == 'exact' else 'best found'} order): "
           f"average transition {before['avg']:.1f} → {after['avg']:.1f}, "
-          f"rough transitions {before['rough']} → {after['rough']}.", "ok")
+          f"rough transitions {before['rough']} → {after['rough']}."
+          + (f" {len(unscored)} song{'s' if len(unscored) != 1 else ''} without audio data went to the end."
+             if unscored else ""), "ok")
     return redirect(url_for("playlist", playlist_id=playlist_id))
 
 
@@ -782,11 +787,12 @@ def _like_escape(text):
 
 def match_catalog(songs):
     """Find Spotify songs in our catalog. songs: [(position, spotify_id, title, first artist)].
-    Returns {position: (track_id, exact)}. Two passes in one query, through a temporary table:
-      1. the same Spotify track ID;
-      2. otherwise the same song on another release: same base title (ignoring " - Remastered", " (feat. ...)")
-         by the same artist, preferring the exact title, then the most popular version.
-    The catalog has ~89k songs, so plenty of a real playlist won't be in it."""
+    Returns {position: (track_id, how)} with how = "exact", "title" or "no data". One query over a temporary table:
+      1. the same Spotify track ID, if that track has audio data;
+      2. else the same song on another release that has audio data: same base title (ignoring " - Remastered",
+         " (feat. ...)") by the same artist, preferring the exact title, then the most popular version;
+      3. else the same track ID added earlier from Spotify without audio data.
+    Songs found by none of these aren't in the table yet (add_spotify_tracks adds them)."""
     db = get_db()
     with db.cursor() as cur:
         cur.execute("DROP TEMPORARY TABLE IF EXISTS tmp_import")
@@ -803,21 +809,85 @@ def match_catalog(songs):
                         [(pos, sid, name[:512], _base_title(name)[:512], _like_escape(_base_title(name)) + " - %",
                           _like_escape(_base_title(name)) + " (%", artist[:512]) for pos, sid, name, artist in songs])
     rows = query("""
-        SELECT x.pos, e.track_id IS NOT NULL AS exact,
-               COALESCE(e.track_id, (
-                   SELECT t.track_id
-                   FROM artists a
-                   JOIN track_artists ta ON ta.artist_id = a.artist_id
-                   JOIN tracks t ON t.track_id = ta.track_id
-                   WHERE a.name = x.artist
-                     AND (t.name = x.name OR t.name = x.base_name
-                          OR t.name LIKE x.like_dash OR t.name LIKE x.like_paren)
-                   ORDER BY t.name = x.name DESC, t.popularity DESC
-                   LIMIT 1)) AS track_id
+        SELECT x.pos,
+               CASE WHEN e.tempo > 0 THEN e.track_id END AS exact_id,
+               (SELECT t.track_id
+                FROM artists a
+                JOIN track_artists ta ON ta.artist_id = a.artist_id
+                JOIN tracks t ON t.track_id = ta.track_id
+                WHERE a.name = x.artist AND t.tempo > 0
+                  AND (t.name = x.name OR t.name = x.base_name
+                       OR t.name LIKE x.like_dash OR t.name LIKE x.like_paren)
+                ORDER BY t.name = x.name DESC, t.popularity DESC
+                LIMIT 1) AS title_id,
+               e.track_id AS known_id
         FROM tmp_import x
         LEFT JOIN tracks e ON e.track_id = x.spotify_id
         ORDER BY x.pos""")
-    return {r["pos"]: (r["track_id"], bool(r["exact"])) for r in rows if r["track_id"]}
+    found = {}
+    for r in rows:
+        if r["exact_id"]:
+            found[r["pos"]] = (r["exact_id"], "exact")
+        elif r["title_id"]:
+            found[r["pos"]] = (r["title_id"], "title")
+        elif r["known_id"]:
+            found[r["pos"]] = (r["known_id"], "no data")
+    return found
+
+
+def _next_id(table, column):
+    return (query(f"SELECT COALESCE(MAX({column}), 0) + 1 AS n FROM {table}", one=True)["n"])
+
+
+def add_spotify_tracks(objs):
+    """Add songs that aren't in the catalog, from Spotify's track objects: title, artists, album, length.
+    They get source = 'spotify' and no audio features (NULL), so they can sit in playlists and be exported,
+    but every ranking / averaging query (which all require tempo > 0) leaves them out."""
+    if not objs:
+        return
+    # artists: reuse one with the same name, else add it (the dataset's artist ids aren't auto-increment)
+    names = list(dict.fromkeys(a.get("name") or "" for t in objs for a in (t.get("artists") or []) if a.get("name")))
+    artist_ids = {}
+    if names:
+        for r in query("SELECT name, MIN(artist_id) AS artist_id FROM artists WHERE name IN ("
+                       + ", ".join(["%s"] * len(names)) + ") GROUP BY name", names):
+            artist_ids[r["name"]] = r["artist_id"]
+        new = [n for n in names if n not in artist_ids]
+        if new:
+            start = _next_id("artists", "artist_id")
+            artist_ids.update({n: start + i for i, n in enumerate(new)})
+            execute("INSERT INTO artists (artist_id, name) VALUES " + ", ".join(["(%s, %s)"] * len(new)),
+                    [x for n in new for x in (artist_ids[n], n[:512])])
+    # albums: reuse one with the same name and main artist, else add it
+    album_ids, next_album = {}, None
+    for t in objs:
+        album = (t.get("album") or {}).get("name")
+        main = artist_ids.get(((t.get("artists") or [{}])[0] or {}).get("name"))
+        if not album or (album, main) in album_ids:
+            continue
+        row = query("SELECT album_id FROM albums WHERE name = %s AND artist_id <=> %s LIMIT 1", (album[:512], main),
+                    one=True)
+        if row is None:
+            next_album = next_album or _next_id("albums", "album_id")
+            execute("INSERT INTO albums (album_id, name, artist_id) VALUES (%s, %s, %s)", (next_album, album[:512], main))
+            row, next_album = {"album_id": next_album}, next_album + 1
+        album_ids[album, main] = row["album_id"]
+    def year(t):
+        y = ((t.get("album") or {}).get("release_date") or "")[:4]
+        return int(y) if y.isdigit() and 1900 <= int(y) <= 2100 else None
+
+    execute("INSERT IGNORE INTO tracks (track_id, name, album_id, popularity, duration_ms, explicit, release_year, "
+            "source) VALUES " + ", ".join(["(%s, %s, %s, %s, %s, %s, %s, 'spotify')"] * len(objs)),
+            [x for t in objs for x in (
+                t["id"], (t.get("name") or "?")[:512],
+                album_ids.get(((t.get("album") or {}).get("name"),
+                               artist_ids.get(((t.get("artists") or [{}])[0] or {}).get("name")))),
+                t.get("popularity"), t.get("duration_ms"), bool(t.get("explicit")), year(t))])
+    pairs = list(dict.fromkeys((t["id"], artist_ids[a["name"]]) for t in objs
+                               for a in (t.get("artists") or []) if a.get("name") in artist_ids))
+    if pairs:
+        execute("INSERT IGNORE INTO track_artists (track_id, artist_id) VALUES " + ", ".join(["(%s, %s)"] * len(pairs)),
+                [x for pair in pairs for x in pair])
 
 
 @app.route("/spotify/import/<spotify_id>", methods=["POST"])
@@ -834,19 +904,24 @@ def spotify_import(spotify_id):
     except (spotify.SpotifyError, SpotifyNotLinked) as e:
         flash(spotify_problem(e), "error")
         return redirect(url_for("spotify_page"))
-    songs = [(i, t["id"], t.get("name") or "", ((t.get("artists") or [{}])[0] or {}).get("name") or "")
-             for i, t in enumerate(filter(None, map(spotify.track_of, entries)))]
-    found = match_catalog(songs) if songs else {}
-    order = list(dict.fromkeys(found[pos][0] for pos in sorted(found)))  # keep Spotify's order, drop repeats
-    if not order:
-        flash(f"None of the {len(songs)} songs in '{info.get('name')}' are in the Wavelength catalog.", "error")
+    objs = [t for t in map(spotify.track_of, entries) if t and SPOTIFY_ID_RE.match(t["id"])]
+    if not objs:
+        flash(f"'{info.get('name')}' has no songs to import.", "error")
         return redirect(url_for("spotify_page"))
+    songs = [(i, t["id"], t.get("name") or "", ((t.get("artists") or [{}])[0] or {}).get("name") or "")
+             for i, t in enumerate(objs)]
+    found = match_catalog(songs)
+    missing = [t for i, t in enumerate(objs) if i not in found]
+    add_spotify_tracks(list({t["id"]: t for t in missing}.values()))
+    for i, t in enumerate(objs):
+        found.setdefault(i, (t["id"], "no data"))
+    order = list(dict.fromkeys(found[i][0] for i in sorted(found)))  # keep Spotify's order, drop repeats
 
     name = (info.get("name") or "Spotify playlist")[:100]
     playlist_id = execute("""INSERT INTO playlists (owner_id, name, description, vibe_matches, spotify_source_id)
                              VALUES (%s, %s, %s, %s, %s)""",
                           (session["user_id"], name, "Imported from Spotify",
-                           f"learned from {len(order)} imported songs", spotify_id))
+                           "learned from the imported songs", spotify_id))
     execute("INSERT INTO playlist_tracks (playlist_id, track_id, added_by, position) VALUES "
             + ", ".join(["(%s, %s, %s, %s)"] * len(order)),
             [x for i, tid in enumerate(order) for x in (playlist_id, tid, session["user_id"], i)])
@@ -857,19 +932,27 @@ def spotify_import(spotify_id):
                 JOIN (SELECT {cols} FROM playlist_tracks pt JOIN tracks t ON t.track_id = pt.track_id
                       WHERE pt.playlist_id = %s AND t.tempo > 0) a
                 SET {sets} WHERE p.playlist_id = %s""", (playlist_id, playlist_id))
-    # ... and their genres, weighted by how many of the songs have each (30% of the songs = full weight)
-    execute("""INSERT INTO playlist_genres (playlist_id, genre_id, weight)
-               SELECT pt.playlist_id, tg.genre_id, LEAST(1.0, COUNT(*) / (0.3 * %s))
-               FROM playlist_tracks pt JOIN track_genres tg ON tg.track_id = pt.track_id
-               WHERE pt.playlist_id = %s
-               GROUP BY pt.playlist_id, tg.genre_id
-               HAVING COUNT(*) >= GREATEST(2, 0.1 * %s)""", (len(order), playlist_id, len(order)))
-    exact = sum(1 for pos in found if found[pos][1])
-    repeats = len(found) - len(order)
-    flash(f"Imported '{name}': {len(found)} of {len(songs)} songs are in the Wavelength catalog "
-          f"({exact} exact, {len(found) - exact} matched by title and artist"
-          + (f", {repeats} repeat{'s' if repeats != 1 else ''} dropped" if repeats else "") + "). "
-          "Its vibe is set from those songs, so swiping adds more like them.", "ok")
+    # ... and their genres, weighted by how many of those songs have each (30% of them = full weight)
+    with_data = len({found[i][0] for i in found if found[i][1] != "no data"})
+    if with_data:
+        execute("""INSERT INTO playlist_genres (playlist_id, genre_id, weight)
+                   SELECT pt.playlist_id, tg.genre_id, LEAST(1.0, COUNT(*) / (0.3 * %s))
+                   FROM playlist_tracks pt JOIN track_genres tg ON tg.track_id = pt.track_id
+                   WHERE pt.playlist_id = %s
+                   GROUP BY pt.playlist_id, tg.genre_id
+                   HAVING COUNT(*) >= GREATEST(2, 0.1 * %s)""", (with_data, playlist_id, with_data))
+    how = [found[i][1] for i in found]
+    no_data, repeats = how.count("no data"), len(found) - len(order)
+    msg = (f"Imported '{name}' with all {len(order)} songs. {len(found) - no_data} have Wavelength audio data "
+           f"({how.count('exact')} exact, {how.count('title')} matched by title and artist) and set the vibe, "
+           "so swiping adds more like them.")
+    if no_data:
+        msg += (f" {no_data} {'isn' if no_data == 1 else 'aren'}'t in the dataset: "
+                f"{'it is' if no_data == 1 else 'they are'} in the playlist and save{'s' if no_data == 1 else ''} "
+                "to Spotify, but without audio data it doesn't shape the vibe.")
+    if repeats:
+        msg += f" {repeats} repeat{'s' if repeats != 1 else ''} dropped."
+    flash(msg, "ok")
     return redirect(url_for("playlist", playlist_id=playlist_id))
 
 

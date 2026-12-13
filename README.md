@@ -134,7 +134,11 @@ The **Spotify** page (top bar) links a Wavelength account to a Spotify account. 
   (another release of the same song) by base title ("Song - Remastered 2011" → "Song") plus artist, preferring
   the exact title, then the most popular version. The new playlist's vibe is learned from the matched songs: the
   target is their average sound, and genre weights come from how many of them have each genre. Swiping then keeps
-  adding songs in that style. The catalog has ~89k songs, so not every song in a real playlist will be found.
+  adding songs in that style.
+  Songs that aren't in the dataset are still imported: they're added to `tracks` from Spotify's data (title,
+  artists, album, length, release year) with `source = 'spotify'` and **no audio features**. They stay in the
+  playlist and save back to Spotify, marked "no audio data" on the playlist page. Every ranking and averaging query
+  requires `tempo > 0`, so they never shape the vibe, never show up as swipe cards, and go to the end when smoothing.
 - **Save to Spotify** (playlist page): creates a private Spotify playlist in the Wavelength order (smoothed, if you
   smoothed it). Saving again adds only songs that are new since last time (`playlist_exports` remembers which Spotify
   playlist it went to). *Open in Spotify* links to it.
@@ -191,13 +195,14 @@ mysql -u ikeating -p ikeating < migrate_vibes.sql      # vibe columns (skip if a
 DB_USER=ikeating python3 migrate_v2.py                  # era, release year, language columns + languages
 DB_USER=ikeating python3 migrate_v3.py                  # required genres + saved playlist order (smooth transitions)
 DB_USER=ikeating python3 migrate_v4.py                  # Spotify account linking
+DB_USER=ikeating python3 migrate_v5.py                  # tracks.source (imported songs not in the dataset)
 ```
 
 ## Schema (17 relations)
 
 | Relation | Source | What it holds |
 |---|---|---|
-| `tracks` | dataset + Spotify API | Spotify track ID, name, popularity, duration, audio features, release year, inferred language |
+| `tracks` | dataset + Spotify API | Spotify track ID, name, popularity, duration, audio features, release year, inferred language; `source = 'spotify'` rows come from playlist imports and have no audio features |
 | `artists`, `albums`, `genres` | dataset | normalized out of the CSV |
 | `track_artists` | dataset | many-to-many track ↔ artist (the CSV's `artists` column is `;`-separated) |
 | `track_genres` | dataset | many-to-many track ↔ genre (the CSV repeats a track once per genre) |

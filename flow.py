@@ -172,7 +172,7 @@ def best_order(track_ids, cost):
     ids = list(track_ids)
     n = len(ids)
     if n < 3:
-        return ids, "exact"
+        return ids, "exact"  # nothing to reorder
     d = [[0.0 if i == j else cost.get((ids[i], ids[j]), CAPS["key"] + CAPS["tempo"]) for j in range(n)]
          for i in range(n)]
     if n <= EXACT_LIMIT:
@@ -181,6 +181,7 @@ def best_order(track_ids, cost):
 
 
 def summary(order, cost):
-    steps = [cost.get((a, b), 0) for a, b in zip(order, order[1:])]
+    """Average and rough-count over the transitions that can be scored (songs without audio data can't)."""
+    steps = [cost[a, b] for a, b in zip(order, order[1:]) if (a, b) in cost]
     return {"total": sum(steps), "avg": sum(steps) / len(steps) if steps else 0,
             "rough": sum(1 for s in steps if s > ROUGH)}
