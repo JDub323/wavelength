@@ -211,17 +211,18 @@ request, repeated until done) and saves the year for the whole album. Without a 
 The dataset has no release dates. [fetch_release_years.py](fetch_release_years.py) looks them up with the Spotify
 Web API and stores them in `tracks.release_year`.
 
-1. Create an app at https://developer.spotify.com/dashboard (the account needs Spotify Premium, as of February 2026)
-   and copy its Client ID and Client Secret.
-2. Run it on db8 from the project folder. It asks for the MySQL password and the client secret:
-   ```
-   SPOTIFY_CLIENT_ID=your_client_id DB_USER=ikeating python3 fetch_release_years.py --limit 7500
-   ```
-
-New Spotify apps can only look up one track at a time, so the script asks about one track per album and copies the
-year to the rest of the album, most popular albums first. 7,500 lookups (~30 min) covers every album with a song at
-popularity 60+. All 47,000 albums the feed can recommend take several hours. Stop it any time with Ctrl+C, and run it
-again to continue. Remastered albums carry the reissue year, not the original one.
+Run it once on db8 from the project folder, using any Wavelength account that has linked Spotify (no client secret
+needed). It runs in the background, so you can log out:
+```
+nohup python3 -u fetch_release_years.py --user jdording > years.log 2>&1 &
+tail -f years.log
+```
+It asks Spotify about one track per album (new Spotify apps can only look up one track at a time) and copies the
+year to the rest of the album, most popular albums first: about 46,000 lookups, roughly 3-4 hours at 4 per second.
+It sits out rate-limit pauses of up to an hour. Stop it any time (`kill`), and run the same command again to continue
+where it left off. Options: `--limit N` (stop after N lookups), `--min-popularity N`, `--rate N`; or use the app's
+client ID and secret instead of `--user` (`SPOTIFY_CLIENT_ID=... SPOTIFY_CLIENT_SECRET=... python3 fetch_release_years.py`).
+Remastered albums carry the reissue year, not the original one.
 
 ### Upgrading the db8 database
 
