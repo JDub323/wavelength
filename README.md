@@ -144,6 +144,20 @@ The home page's **Your Vibe** card is a preview of this (personality, top genres
 
 Playlists can be deleted from the home page (✕ next to playlists you own) or from the playlist's page.
 
+## Shared playlists and Blends
+
+- **Share a playlist**: on a playlist you own, pick a friend under "Shared with" to add them. Collaborators can swipe,
+  add and remove songs, and smooth the playlist; every person's swipes shape the same vibe target. The owner can remove
+  people, and a collaborator can leave (✕ next to their name). Only the owner can delete the playlist.
+- **Blend with a friend**: when creating a playlist, choose "Blend with @friend". The playlist is shared with them and
+  starts from both your tastes (from each person's songs, as on the profile page):
+  - the starting sound is the midpoint of your two average sounds (each person counts equally);
+  - genre weights are `sqrt(your share × their share)` plus a little of the plain average, so genres you *both*
+    like count most;
+  - if you also type a vibe, the vibe sets the sound instead and the Blend just shares the playlist.
+- **Taste match** (on a friend's profile and in a Blend's header): 0-100%, half genre overlap (cosine similarity of the
+  two genre-share vectors) and half how close your average sounds are (weighted distance in standard deviations).
+
 ## Spotify account linking
 
 The **Spotify** page (top bar) links a Wavelength account to a Spotify account. Once linked:

@@ -14,6 +14,9 @@
     <p class="muted">@{{ user.username }} · on Wavelength since {{ user.created_at.strftime('%B %Y') }}
       {% if spotify %}· <span class="tag spotify-tag">Spotify: {{ spotify.display_name }}</span>{% endif %}</p>
   </div>
+  {% if match is not none %}
+  <div class="match"><b>{{ match }}%</b><span>taste match with you</span></div>
+  {% endif %}
   <div class="stat-row">
     <div><b>{{ c.playlists }}</b><span>playlists</span></div>
     <div><b>{{ c.saved }}</b><span>songs saved</span></div>
@@ -56,7 +59,8 @@
   {% if sound %}
   <section class="wcard w-wide">
     <span class="kicker">{{ poss }} sound</span>
-    <p class="foot">The average of {{ n_songs }} songs, against the whole catalog (▏ = average song).</p>
+    <p class="foot">The average of {{ n_songs }} songs compared with every song on Wavelength.</p>
+    <div class="legend"><span><i class="key-fill"></i>{{ 'You' if own else name }}</span><span><i class="key-mark"></i>Average song</span></div>
     <div class="sound-bars">
       {% for s in sound %}
         {% set fill = ((s.value - s.lo) / (s.hi - s.lo) * 100)|round(1) %}

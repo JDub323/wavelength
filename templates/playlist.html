@@ -8,7 +8,31 @@
       <h1>{{ pl.name }}</h1>
       <p class="muted">by @{{ pl.owner }} · {{ pl.genre or 'any genre' }} · {{ tracks|length }} songs
         {% if pl.spotify_source_id %}· imported from <a href="https://open.spotify.com/playlist/{{ pl.spotify_source_id }}" target="_blank" rel="noopener">Spotify</a>{% endif %}
-        {% if collaborators %}· with {% for c in collaborators %}@{{ c.username }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}</p>
+      </p>
+      {% if (pl.description or '').startswith('Blend of') %}<p class="blend-note">✦ {{ pl.description }}</p>{% endif %}
+      {% set is_owner = pl.owner_id == session.user_id %}
+      {% if collaborators or invitable %}
+      <div class="people">
+        <span class="muted">Shared with</span>
+        {% for c in collaborators %}
+          <span class="person"><a href="{{ url_for('profile', username=c.username) }}">@{{ c.username }}</a>
+          {% if is_owner or c.user_id == session.user_id %}
+            <form method="post" action="{{ url_for('remove_collaborator', playlist_id=pl.playlist_id, user_id=c.user_id) }}"
+                  onsubmit="return confirm('{{ 'Leave this playlist?' if c.user_id == session.user_id else 'Remove @' ~ c.username ~ ' from this playlist?' }}')">
+              <button class="x" title="{{ 'Leave' if c.user_id == session.user_id else 'Remove' }}">✕</button></form>
+          {% endif %}</span>
+        {% else %}<span class="muted">nobody yet</span>{% endfor %}
+        {% if invitable %}
+        <form method="post" action="{{ url_for('add_collaborator', playlist_id=pl.playlist_id) }}" class="invite">
+          <select name="user_id" required>
+            <option value="">Add a friend…</option>
+            {% for f in invitable %}<option value="{{ f.user_id }}">@{{ f.username }}</option>{% endfor %}
+          </select>
+          <button class="btn small">Add</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
     </div>
     <div class="column">
       <a class="btn" href="{{ url_for('swipe', playlist_id=pl.playlist_id) }}">Start swiping →</a>

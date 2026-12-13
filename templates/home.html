@@ -29,6 +29,14 @@
       <div class="inline">
         <input name="vibe" maxlength="255" placeholder="Describe the vibe (optional), e.g. a 90s nighttime drive">
         {{ language_picker(languages) }}
+      </div>
+      <div class="inline">
+        {% if friends %}
+        <select name="blend_with" title="Start from both your tastes and share the playlist">
+          <option value="">Just me</option>
+          {% for f in friends %}<option value="{{ f.user_id }}">Blend with @{{ f.username }}</option>{% endfor %}
+        </select>
+        {% endif %}
         <button class="btn small">Create</button>
       </div>
     </form>

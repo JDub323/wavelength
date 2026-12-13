@@ -4,6 +4,7 @@ Run:  python app.py   then open db8.cse.nd.edu:5043
 Connection settings live in config.py.
 """
 import functools
+import math
 import os
 import random
 import re
@@ -224,13 +225,7 @@ def home():
         ({**r, "top_genre": r["genre"], "minutes": friend_minutes.get(uid_, 0)} for uid_, r in best.items()),
         key=lambda r: r["minutes"], reverse=True)[:12]
 
-    friends = query("""
-        SELECT u.user_id, u.username, u.display_name FROM users u
-        WHERE u.user_id IN (
-            SELECT friend_id FROM friendships WHERE user_id = %s AND status = 'accepted'
-            UNION
-            SELECT user_id FROM friendships WHERE friend_id = %s AND status = 'accepted')
-        ORDER BY u.username""", (uid, uid))
+    friends = friends_of(uid)
     requests_in = query("""
         SELECT u.user_id, u.username, u.display_name FROM friendships f
         JOIN users u ON u.user_id = f.user_id
@@ -415,10 +410,19 @@ def create_playlist():
     if not name:
         flash("Playlist needs a name.", "error")
         return redirect(url_for("home"))
+    friend = None
+    if request.form.get("blend_with", "").isdigit():
+        friend = query("SELECT user_id, username FROM users WHERE user_id = %s",
+                       (int(request.form["blend_with"]),), one=True)
+        if friend is None or not are_friends(friend["user_id"], session["user_id"]):
+            flash("You can only blend with a friend.", "error")
+            return redirect(url_for("home"))
     playlist_id = execute("INSERT INTO playlists (owner_id, name, genre_id) VALUES (%s, %s, %s)",
                           (session["user_id"], name, genre_id))
     set_languages(playlist_id, request.form.getlist("languages"))
     msg = f"Created playlist '{name}'."
+    if friend:
+        msg += " " + start_blend(playlist_id, friend, use_target=not vibe)
     if vibe and not apply_vibe(playlist_id, vibe, genre_id):
         msg += " Couldn't read that vibe, so the feed will use the genre instead."
     flash(msg, "ok")
@@ -472,14 +476,17 @@ def playlist(playlist_id):
         t["flow"] = cost.get((prev["track_id"], t["track_id"])) if prev else None
     flow_summary = flow.summary([t["track_id"] for t in tracks], cost) if cost else None
     collaborators = query("""
-        SELECT u.username FROM playlist_collaborators c JOIN users u ON u.user_id = c.user_id
-        WHERE c.playlist_id = %s""", (playlist_id,))
+        SELECT u.user_id, u.username, u.display_name FROM playlist_collaborators c JOIN users u ON u.user_id = c.user_id
+        WHERE c.playlist_id = %s ORDER BY u.username""", (playlist_id,))
+    invitable = [f for f in friends_of(session["user_id"]) if f["user_id"] not in
+                 {c["user_id"] for c in collaborators}] if pl["owner_id"] == session["user_id"] else []
     top_genres = query("""
         SELECT g.name, pg.weight, pg.required FROM playlist_genres pg JOIN genres g ON g.genre_id = pg.genre_id
         WHERE pg.playlist_id = %s AND (pg.weight > 0 OR pg.required)
         ORDER BY pg.required DESC, pg.weight DESC LIMIT 6""", (playlist_id,))
     genres = query("SELECT genre_id, name FROM genres ORDER BY name")
-    return render_template("playlist.html", pl=pl, tracks=tracks, collaborators=collaborators, genres=genres,
+    return render_template("playlist.html", pl=pl, tracks=tracks, collaborators=collaborators, invitable=invitable,
+                           genres=genres,
                            top_genres=top_genres, suggestions=recommend(pl, limit=10),
                            languages=available_languages(), chosen_languages=playlist_languages(playlist_id),
                            years_loaded=years_loaded(), flow_summary=flow_summary, rough=flow.ROUGH,
@@ -1135,7 +1142,119 @@ def profile(username):
         flash(f"Only @{username}'s friends can see their profile.", "error")
         return redirect(request.referrer or url_for("home"))
     link = query("SELECT display_name FROM spotify_accounts WHERE user_id = %s", (user["user_id"],), one=True)
-    return render_template("profile.html", user=user, own=own, spotify=link, **profile_data(user["user_id"]))
+    match = None if own else taste_match(taste_of(session["user_id"]), taste_of(user["user_id"]))
+    return render_template("profile.html", user=user, own=own, spotify=link, match=match,
+                           **profile_data(user["user_id"]))
+
+
+# ---------------------------------------------------------------- shared playlists: collaborators + blends
+def friends_of(uid):
+    return query("""
+        SELECT u.user_id, u.username, u.display_name FROM users u
+        WHERE u.user_id IN (
+            SELECT friend_id FROM friendships WHERE user_id = %s AND status = 'accepted'
+            UNION
+            SELECT user_id FROM friendships WHERE friend_id = %s AND status = 'accepted')
+        ORDER BY u.username""", (uid, uid))
+
+
+def taste_of(uid):
+    """A user's taste from their songs (see MY_SONGS): average sound and the share of songs in each genre."""
+    mine = (uid, uid, uid)
+    cols = ", ".join(f"AVG(t.{f}) AS {f}" for f in vibes.FEATURES)
+    row = query(f"""SELECT COUNT(*) AS n, {cols} FROM ({MY_SONGS}) m JOIN tracks t ON t.track_id = m.track_id
+                    WHERE t.tempo > 0""", mine, one=True)
+    shares = {r["genre_id"]: (r["name"], float(r["share"])) for r in query(f"""
+        SELECT tg.genre_id, g.name, COUNT(*) / (SELECT COUNT(*) FROM ({MY_SONGS}) x) AS share
+        FROM ({MY_SONGS}) m JOIN track_genres tg ON tg.track_id = m.track_id JOIN genres g ON g.genre_id = tg.genre_id
+        GROUP BY tg.genre_id, g.name""", mine * 2)}
+    sound = {f: float(row[f]) for f in vibes.FEATURES} if row["n"] else None
+    return {"sound": sound, "genres": shares}
+
+
+def taste_match(a, b):
+    """0-100: half genre overlap (cosine similarity of genre shares), half how close the two average sounds are
+    (weighted distance in std-devs, 0 apart = 100%, 1.5 or more apart = 0%). None if either has no songs."""
+    if not a["sound"] or not b["sound"] or not a["genres"] or not b["genres"]:
+        return None
+    ga, gb = ({g: s for g, (_, s) in t["genres"].items()} for t in (a, b))
+    dot = sum(ga[g] * gb.get(g, 0) for g in ga)
+    cosine = dot / (math.sqrt(sum(v * v for v in ga.values())) * math.sqrt(sum(v * v for v in gb.values())))
+    stats = catalog_stats()
+    dist = math.sqrt(sum(w * ((a["sound"][f] - b["sound"][f]) / stats[f][1]) ** 2 for f, w in vibes.FEATURES.items())
+                     / sum(vibes.FEATURES.values()))
+    return round(100 * (0.5 * cosine + 0.5 * max(0.0, 1 - dist / 1.5)))
+
+
+def start_blend(playlist_id, friend, use_target=True):
+    """Share a new playlist with a friend and start its vibe from both people's taste:
+    - target: the midpoint of the two average sounds (each person counts equally, however many songs they have);
+    - genres: sqrt(share_a * share_b) (big only when *both* like a genre) plus a little of the plain average,
+      scaled so the top genre has weight 1.
+    Returns a sentence for the flash message."""
+    me = session["user_id"]
+    execute("INSERT IGNORE INTO playlist_collaborators (playlist_id, user_id) VALUES (%s, %s)",
+            (playlist_id, friend["user_id"]))
+    a, b = taste_of(me), taste_of(friend["user_id"])
+    match = taste_match(a, b)
+    names = {g: n for t in (a, b) for g, (n, _) in t["genres"].items()}
+    sa, sb = ({g: s for g, (_, s) in t["genres"].items()} for t in (a, b))
+    raw = {g: math.sqrt(sa.get(g, 0) * sb.get(g, 0)) + 0.25 * (sa.get(g, 0) + sb.get(g, 0)) / 2 for g in names}
+    top = max(raw.values(), default=0)
+    weights = {g: round(w / top, 3) for g, w in sorted(raw.items(), key=lambda kv: -kv[1])[:8] if top and w / top >= 0.15}
+    both = [names[g] for g, _ in sorted(((g, sa[g] * sb[g]) for g in sa if g in sb), key=lambda kv: -kv[1])[:3]]
+
+    sounds = [t["sound"] for t in (a, b) if t["sound"]]
+    if use_target and sounds:
+        set_target(playlist_id, {f: sum(snd[f] for snd in sounds) / len(sounds) for f in vibes.FEATURES})
+        if weights:
+            execute("INSERT INTO playlist_genres (playlist_id, genre_id, weight) VALUES "
+                    + ", ".join(["(%s, %s, %s)"] * len(weights)),
+                    [x for g, w in weights.items() for x in (playlist_id, g, w)])
+    about = f"Blend of @{session['username']} + @{friend['username']}"
+    if match is not None:
+        about += f" · {match}% taste match"
+    execute("UPDATE playlists SET description = %s WHERE playlist_id = %s", (about[:255], playlist_id))
+    msg = f"Blended with @{friend['username']}"
+    msg += f" ({match}% taste match)" if match is not None else ""
+    if not use_target:
+        return msg + ". Your vibe description sets the sound; you both can swipe to shape it."
+    if not sounds:
+        return msg + ". Neither of you has saved songs yet, so it starts from the average sound."
+    return msg + (f": you both like {', '.join(both)}." if both else ": a mix of both your sounds.")
+
+
+@app.route("/playlists/<int:playlist_id>/collaborators", methods=["POST"])
+@login_required
+def add_collaborator(playlist_id):
+    pl = playlist_or_404(playlist_id)
+    if pl["owner_id"] != session["user_id"]:
+        abort(403)
+    friend = query("SELECT user_id, username FROM users WHERE user_id = %s",
+                   (request.form.get("user_id", type=int),), one=True)
+    if friend is None or not are_friends(friend["user_id"], session["user_id"]):
+        flash("You can only add friends to a playlist.", "error")
+    else:
+        execute("INSERT IGNORE INTO playlist_collaborators (playlist_id, user_id) VALUES (%s, %s)",
+                (playlist_id, friend["user_id"]))
+        flash(f"@{friend['username']} can now swipe, add and remove songs on '{pl['name']}'.", "ok")
+    return redirect(url_for("playlist", playlist_id=playlist_id))
+
+
+@app.route("/playlists/<int:playlist_id>/collaborators/<int:user_id>/remove", methods=["POST"])
+@login_required
+def remove_collaborator(playlist_id, user_id):
+    """The owner can remove anyone; a collaborator can remove themself (leave)."""
+    pl = playlist_or_404(playlist_id)
+    leaving = user_id == session["user_id"]
+    if pl["owner_id"] != session["user_id"] and not leaving:
+        abort(403)
+    execute("DELETE FROM playlist_collaborators WHERE playlist_id = %s AND user_id = %s", (playlist_id, user_id))
+    if leaving:
+        flash(f"You left '{pl['name']}'.", "ok")
+        return redirect(url_for("home"))
+    flash("Removed from the playlist.", "ok")
+    return redirect(url_for("playlist", playlist_id=playlist_id))
 
 
 # ---------------------------------------------------------------- search (SELECT ... list results)

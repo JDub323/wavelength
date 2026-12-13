@@ -289,3 +289,24 @@ a.who:hover { color: var(--accent); }
 .bar { position: relative; height: 12px; border-radius: 6px; background: #ffffff1f; }
 .bar .fill { height: 100%; border-radius: 6px; background: var(--wave); }
 .bar .mark { position: absolute; top: -4px; bottom: -4px; width: 2px; background: #fff; opacity: .8; }
+
+/* profile: sound legend + taste match */
+.legend { display: flex; gap: 1.4rem; font-size: .85rem; margin-top: .5rem; opacity: .9; }
+.legend span { display: inline-flex; align-items: center; gap: .45rem; }
+.legend .key-fill { width: 26px; height: 10px; border-radius: 5px; background: var(--wave); display: inline-block; }
+.legend .key-mark { width: 3px; height: 16px; background: #fff; display: inline-block; border-radius: 1px; }
+.profile-head .match { position: absolute; top: 1.2rem; right: 1.4rem; text-align: right; display: grid; }
+.profile-head { position: relative; }
+.profile-head .match b { font-size: 2rem; background: var(--wave); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.profile-head .match span { color: var(--muted); font-size: .8rem; }
+
+/* shared playlists */
+.blend-note { margin: .2rem 0; color: var(--accent); font-weight: 600; }
+.people { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .5rem; }
+.person { display: inline-flex; align-items: center; gap: .2rem; padding: .1rem .3rem .1rem .6rem;
+          border: 1px solid var(--line, #ffffff26); border-radius: 999px; }
+.person form { display: inline; margin: 0; }
+.person .x { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0 .2rem; }
+.person .x:hover { color: var(--danger); }
+.invite { display: inline-flex; gap: .35rem; margin: 0; }
+.invite select { padding: .25rem .4rem; }

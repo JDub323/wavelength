@@ -33,7 +33,8 @@
     {% if spotify_linked %}
     <div class="spotify-play">
       <button type="button" class="btn small" id="sp-play" data-track-id="{{ track.track_id }}">▶ Full song on my Spotify</button>
-      <label class="muted"><input type="checkbox" id="sp-auto"> every card</label>
+      <label class="muted" title="Each new card starts playing the full song on your Spotify instead of the 30-second preview">
+        <input type="checkbox" id="sp-auto"> Auto-play every card on Spotify</label>
       <span id="sp-msg" class="muted"></span>
     </div>
     {% endif %}
