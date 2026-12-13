@@ -538,8 +538,8 @@ def smooth_playlist(playlist_id):
         SELECT track_id FROM playlist_tracks WHERE playlist_id = %s
         ORDER BY position IS NULL, position, added_at DESC""", (playlist_id,))]
     if len(current) < 3:
-        flash("Add at least 3 songs before smoothing.", "error")
-        return redirect(url_for("playlist", playlist_id=playlist_id))
+        flash("Add at least 3 songs before smoothing.", "smooth error")
+        return redirect(url_for("playlist", playlist_id=playlist_id, _anchor="songs"))
     cost = flow.cost_matrix(query(*flow.cost_sql(playlist_id)))
     scored = {a for a, _ in cost}
     unscored = [tid for tid in current if tid not in scored]  # no audio data: can't be placed, so they go last
@@ -553,8 +553,8 @@ def smooth_playlist(playlist_id):
           f"average transition {before['avg']:.1f} → {after['avg']:.1f}, "
           f"rough transitions {before['rough']} → {after['rough']}."
           + (f" {len(unscored)} song{'s' if len(unscored) != 1 else ''} without audio data went to the end."
-             if unscored else ""), "ok")
-    return redirect(url_for("playlist", playlist_id=playlist_id))
+             if unscored else ""), "smooth ok")  # "smooth": shown next to the button, not at the top
+    return redirect(url_for("playlist", playlist_id=playlist_id, _anchor="songs"))
 
 
 @app.route("/playlists/<int:playlist_id>/delete", methods=["POST"])

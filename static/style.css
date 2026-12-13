@@ -359,3 +359,7 @@ img, iframe { max-width: 100%; }
   .people .invite { flex-wrap: wrap; }
   details.sql pre { font-size: .7rem; }
 }
+
+/* smoothing result: shown right above the song list; the page scrolls here after smoothing */
+.songs-anchor { scroll-margin-top: 4.5rem; }
+.songs-anchor .flash { margin: 1.5rem 0 -1rem; }

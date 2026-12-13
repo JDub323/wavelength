@@ -24,7 +24,7 @@
   </nav>
 
   <main>
-    {% for category, msg in get_flashed_messages(with_categories=true) %}
+    {% for category, msg in get_flashed_messages(with_categories=true) if not category.startswith('smooth') %}
       <div class="flash {{ category }}">{{ msg }}</div>
     {% endfor %}
     {% block content %}{% endblock %}
