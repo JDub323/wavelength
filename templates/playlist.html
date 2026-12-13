@@ -166,23 +166,24 @@
   const cells = [...document.querySelectorAll('td.year')].filter(td => !td.textContent.trim());
   if (!cells.length) return;
   cells.forEach(td => { td.textContent = '…'; td.title = 'Looking up the release year'; });
-  let ids = [...new Set(cells.map(td => td.dataset.id))], linked = true;
+  let ids = [...new Set(cells.map(td => td.dataset.id))], linked = true, problem = null;
   for (let round = 0; round < 12 && ids.length; round++) {
     let d;
     try {
       const r = await fetch('{{ url_for("lookup_years") }}', {method: 'POST',
         headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ids})});
-      if (!r.ok) break;
+      if (!r.ok) { problem = `The server couldn't look up years (error ${r.status})`; break; }
       d = await r.json();
-    } catch (e) { break; }
+    } catch (e) { problem = "Couldn't reach the server to look up years"; break; }
     cells.forEach(td => { const y = d.years[td.dataset.id]; if (y) { td.textContent = y; td.title = ''; } });
-    linked = d.linked;
+    linked = d.linked; problem = d.problem || null;
     ids = ids.filter(i => !d.years[i]);
-    if (!linked || !d.remaining || !d.looked_up) break;
+    if (!linked || problem || !d.remaining || !d.looked_up) break;
   }
   cells.filter(td => td.textContent === '…').forEach(td => {
     td.textContent = '—';
-    td.title = linked ? 'Spotify has no release date for this song' : 'Link your Spotify account (Spotify page) to look up release years';
+    td.title = problem || (linked ? 'Spotify has no release date for this song'
+                                  : 'Link your Spotify account (Spotify page) to look up release years');
   });
 })();
 </script>

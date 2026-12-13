@@ -1036,17 +1036,19 @@ def lookup_years():
         if not r["release_year"]:
             key = r["album_id"] if r["album_id"] is not None else ("track", r["track_id"])
             todo.setdefault(key, []).append(r["track_id"])
-    looked_up, linked = 0, True
+    looked_up, linked, problem = 0, True, None
     if todo:
         try:
             token = spotify_token()
             for album, tracks in list(todo.items())[:YEAR_LOOKUPS]:
                 try:
-                    found = spotify.call(token, "GET", f"tracks/{tracks[0]}")
+                    found = spotify.call(token, "GET", f"/tracks/{tracks[0]}")
                 except spotify.SpotifyError as e:
-                    if e.status == 429 or e.status == 401:
-                        break  # rate limited / token trouble: stop for now, the page can try again later
-                    found = None  # unknown track: skip it
+                    if e.status not in (400, 404):  # rate limit, permissions, outage: stop and say why
+                        problem = spotify_problem(e)
+                        app.logger.warning("release-year lookup failed: %s %s", e.status, e)
+                        break
+                    found = None  # Spotify doesn't know this track: skip it
                 looked_up += 1
                 del todo[album]
                 y = (((found or {}).get("album") or {}).get("release_date") or "")[:4]
@@ -1060,7 +1062,7 @@ def lookup_years():
                 years.update({t: int(y) for t in tracks})
         except SpotifyNotLinked:
             linked = False
-    return jsonify(years=years, remaining=len(todo), looked_up=looked_up, linked=linked)
+    return jsonify(years=years, remaining=len(todo), looked_up=looked_up, linked=linked, problem=problem)
 
 
 # ---------------------------------------------------------------- profile: a Wrapped-style summary
