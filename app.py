@@ -12,6 +12,7 @@ import pymysql
 from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import flow
 import vibes
 from config import DB
 
@@ -268,6 +269,31 @@ def catalog_stats():
     return _catalog_stats
 
 
+_genre_stats = {}
+
+
+def genre_stats(genre_ids):
+    """{feature: (mean, std)} over the tracks in any of these genres (None for no genres). Cached per process."""
+    key = tuple(sorted(genre_ids))
+    if not key:
+        return None
+    if key not in _genre_stats:
+        cols = ", ".join(f"AVG(t.{f}) AS {f}_mean, STDDEV_POP(t.{f}) AS {f}_std" for f in vibes.FEATURES)
+        row = query(f"""SELECT {cols} FROM tracks t
+                        WHERE t.tempo > 0 AND t.track_id IN (SELECT tg.track_id FROM track_genres tg
+                                                             WHERE tg.genre_id IN ({', '.join(['%s'] * len(key))}))""",
+                    key, one=True)
+        if row[f"{next(iter(vibes.FEATURES))}_mean"] is None:
+            return None
+        _genre_stats[key] = {f: (float(row[f"{f}_mean"]), float(row[f"{f}_std"])) for f in vibes.FEATURES}
+    return _genre_stats[key]
+
+
+def required_genres(playlist_id):
+    return [r["genre_id"] for r in query(
+        "SELECT genre_id FROM playlist_genres WHERE playlist_id = %s AND required", (playlist_id,))]
+
+
 def set_target(playlist_id, target):
     cols = ", ".join(f"target_{f} = %s" for f in vibes.FEATURES)
     execute(f"UPDATE playlists SET {cols} WHERE playlist_id = %s",
@@ -280,21 +306,29 @@ def apply_vibe(playlist_id, prompt, genre_id=None):
     execute("UPDATE playlists SET era_start = %s, era_end = %s WHERE playlist_id = %s", (*era, playlist_id))
     genre_ids = {r["name"]: r["genre_id"] for r in query("SELECT genre_id, name FROM genres")}
     match = vibes.match_vibe(prompt, genre_ids.keys())
-    if match is None:
+    required = {genre_ids[name] for name in (match or {}).get("required", ())}
+    if genre_id:
+        required.add(int(genre_id))
+    if match is None and not required:
         return None
-    summary = ", ".join(f"{name} {share:.0%}" for name, share in match["matches"])
+    match = match or {"target": None, "genres": {}, "matches": [], "shift": {}, "modifiers": []}
+    summary = ", ".join([f"{name} {share:.0%}" for name, share in match["matches"]]
+                        + [f"+{word}" for word in match["modifiers"]]) or "genre average"
     execute("UPDATE playlists SET vibe_prompt = %s, vibe_matches = %s WHERE playlist_id = %s",
             (prompt[:255], summary[:255], playlist_id))
-    set_target(playlist_id, match["target"])
+    # with a required genre, put the mood on that genre's own scale ("calm" jazz, not calm-for-everything);
+    # modifier words ("intense") shift it on the same scale
+    set_target(playlist_id, vibes.relative_target(match["target"], catalog_stats(), genre_stats(required),
+                                                  match["shift"]))
 
     weights = {genre_ids[name]: w for name, w in match["genres"].items() if name in genre_ids}
-    if genre_id:
-        weights[int(genre_id)] = max(weights.get(int(genre_id), 0), 1.0)
+    for gid in required:
+        weights[gid] = max(weights.get(gid, 0), 1.0)
     execute("DELETE FROM playlist_genres WHERE playlist_id = %s", (playlist_id,))
     if weights:
-        execute("INSERT INTO playlist_genres (playlist_id, genre_id, weight) VALUES "
-                + ", ".join(["(%s, %s, %s)"] * len(weights)),
-                [x for gid, w in weights.items() for x in (playlist_id, gid, w)])
+        execute("INSERT INTO playlist_genres (playlist_id, genre_id, weight, required) VALUES "
+                + ", ".join(["(%s, %s, %s, %s)"] * len(weights)),
+                [x for gid, w in weights.items() for x in (playlist_id, gid, w, gid in required)])
     return match
 
 
@@ -302,15 +336,11 @@ def ensure_target(pl):
     """Playlists made without a vibe start from the average sound of their genre (or of the whole catalog)."""
     if pl["target_energy"] is not None:
         return pl
-    if pl["genre_id"]:
-        cols = ", ".join(f"AVG(t.{f}) AS {f}" for f in vibes.FEATURES)
-        sets = ", ".join(f"p.target_{f} = a.{f}" for f in vibes.FEATURES)
-        execute(f"""UPDATE playlists p
-                    JOIN (SELECT {cols} FROM tracks t JOIN track_genres tg ON tg.track_id = t.track_id
-                          WHERE tg.genre_id = %s AND t.tempo > 0) a
-                    SET {sets} WHERE p.playlist_id = %s""", (pl["genre_id"], pl["playlist_id"]))
-        execute("INSERT IGNORE INTO playlist_genres (playlist_id, genre_id, weight) VALUES (%s, %s, 1.0)",
-                (pl["playlist_id"], pl["genre_id"]))
+    stats = genre_stats([pl["genre_id"]]) if pl["genre_id"] else None
+    if stats:
+        set_target(pl["playlist_id"], vibes.relative_target(None, catalog_stats(), stats))
+        execute("""INSERT INTO playlist_genres (playlist_id, genre_id, weight, required) VALUES (%s, %s, 1.0, TRUE)
+                   ON DUPLICATE KEY UPDATE required = TRUE""", (pl["playlist_id"], pl["genre_id"]))
     else:
         set_target(pl["playlist_id"], {f: mean for f, (mean, _) in catalog_stats().items()})
     return playlist_or_404(pl["playlist_id"])
@@ -360,8 +390,10 @@ def recommend(pl, limit=10, pool=None):
         "SELECT genre_id, weight FROM playlist_genres WHERE playlist_id = %s AND weight > 0",
         (pl["playlist_id"],))}
     era = playlist_era(pl) if years_loaded() else None
-    rank, params = vibes.rank_sql(target, weights, catalog_stats(), session["user_id"],
-                                  pl["playlist_id"], pool or limit * 3, era, playlist_languages(pl["playlist_id"]))
+    required = required_genres(pl["playlist_id"])
+    stats = vibes.scoring_stats(catalog_stats(), genre_stats(required))
+    rank, params = vibes.rank_sql(target, weights, stats, session["user_id"], pl["playlist_id"],
+                                  pool or limit * 3, era, playlist_languages(pl["playlist_id"]), required)
     rows = query(f"""
         SELECT r.score, t.track_id, t.name, t.popularity, t.duration_ms, t.energy, t.danceability,
                t.valence, t.acousticness, t.tempo, t.release_year, al.name AS album,
@@ -441,24 +473,31 @@ def playlist(playlist_id):
     pl = ensure_target(playlist_or_404(playlist_id))
     tracks = query(f"""
         SELECT t.track_id, t.name, al.name AS album, t.popularity, t.duration_ms, t.release_year,
+               t.tempo, {flow.camelot_label_sql('t')} AS camelot,
                {ARTISTS_OF} AS artists, u.username AS added_by, pt.added_at
         FROM playlist_tracks pt
         JOIN tracks t ON t.track_id = pt.track_id
         LEFT JOIN albums al ON al.album_id = t.album_id
         LEFT JOIN users u ON u.user_id = pt.added_by
         WHERE pt.playlist_id = %s
-        ORDER BY pt.added_at DESC""", (playlist_id,))
+        ORDER BY pt.position IS NULL, pt.position, pt.added_at DESC""", (playlist_id,))
+    # how smoothly each song follows the one before it (same cost the Smooth button minimises)
+    cost = flow.cost_matrix(query(*flow.cost_sql(playlist_id))) if len(tracks) > 1 else {}
+    for prev, t in zip([None] + tracks, tracks):
+        t["flow"] = cost.get((prev["track_id"], t["track_id"])) if prev else None
+    flow_summary = flow.summary([t["track_id"] for t in tracks], cost) if cost else None
     collaborators = query("""
         SELECT u.username FROM playlist_collaborators c JOIN users u ON u.user_id = c.user_id
         WHERE c.playlist_id = %s""", (playlist_id,))
     top_genres = query("""
-        SELECT g.name, pg.weight FROM playlist_genres pg JOIN genres g ON g.genre_id = pg.genre_id
-        WHERE pg.playlist_id = %s AND pg.weight > 0 ORDER BY pg.weight DESC LIMIT 6""", (playlist_id,))
+        SELECT g.name, pg.weight, pg.required FROM playlist_genres pg JOIN genres g ON g.genre_id = pg.genre_id
+        WHERE pg.playlist_id = %s AND (pg.weight > 0 OR pg.required)
+        ORDER BY pg.required DESC, pg.weight DESC LIMIT 6""", (playlist_id,))
     genres = query("SELECT genre_id, name FROM genres ORDER BY name")
     return render_template("playlist.html", pl=pl, tracks=tracks, collaborators=collaborators, genres=genres,
                            top_genres=top_genres, suggestions=recommend(pl, limit=10),
                            languages=available_languages(), chosen_languages=playlist_languages(playlist_id),
-                           years_loaded=years_loaded())
+                           years_loaded=years_loaded(), flow_summary=flow_summary, rough=flow.ROUGH)
 
 
 @app.route("/playlists/<int:playlist_id>/edit", methods=["POST"])
@@ -473,9 +512,14 @@ def edit_playlist(playlist_id):
                 (name, genre_id, playlist_id))
         if vibe and vibe != (pl["vibe_prompt"] or ""):
             apply_vibe(playlist_id, vibe, genre_id)  # new vibe: start the target over
-        elif genre_id:
-            execute("""INSERT INTO playlist_genres (playlist_id, genre_id, weight) VALUES (%s, %s, 1.0)
-                       ON DUPLICATE KEY UPDATE weight = GREATEST(weight, 1.0)""", (playlist_id, genre_id))
+        else:
+            if pl["genre_id"] and str(pl["genre_id"]) != str(genre_id or ""):
+                execute("UPDATE playlist_genres SET required = FALSE WHERE playlist_id = %s AND genre_id = %s",
+                        (playlist_id, pl["genre_id"]))
+            if genre_id:
+                execute("""INSERT INTO playlist_genres (playlist_id, genre_id, weight, required) VALUES (%s, %s, 1.0, TRUE)
+                           ON DUPLICATE KEY UPDATE weight = GREATEST(weight, 1.0), required = TRUE""",
+                        (playlist_id, genre_id))
         flash("Playlist updated.", "ok")
     return redirect(url_for("playlist", playlist_id=playlist_id))
 
@@ -487,6 +531,29 @@ def fill_playlist(playlist_id):
     picks = recommend(pl, limit=10)
     add_tracks(playlist_id, [t["track_id"] for t in picks])
     flash(f"Added {len(picks)} songs that match the vibe.", "ok")
+    return redirect(url_for("playlist", playlist_id=playlist_id))
+
+
+@app.route("/playlists/<int:playlist_id>/smooth", methods=["POST"])
+@login_required
+def smooth_playlist(playlist_id):
+    """Reorder the playlist so each song flows into the next (key, tempo, energy, mood, loudness). See flow.py."""
+    playlist_or_404(playlist_id)
+    current = [r["track_id"] for r in query("""
+        SELECT track_id FROM playlist_tracks WHERE playlist_id = %s
+        ORDER BY position IS NULL, position, added_at DESC""", (playlist_id,))]
+    if len(current) < 3:
+        flash("Add at least 3 songs before smoothing.", "error")
+        return redirect(url_for("playlist", playlist_id=playlist_id))
+    cost = flow.cost_matrix(query(*flow.cost_sql(playlist_id)))
+    order, method = flow.best_order(current, cost)
+    execute("UPDATE playlist_tracks SET position = CASE track_id "
+            + " ".join(["WHEN %s THEN %s"] * len(order)) + " END WHERE playlist_id = %s",
+            [x for i, tid in enumerate(order) for x in (tid, i)] + [playlist_id])
+    before, after = flow.summary(current, cost), flow.summary(order, cost)
+    flash(f"Smoothed {len(order)} songs ({'exact' if method == 'exact' else 'best found'} order): "
+          f"average transition {before['avg']:.1f} → {after['avg']:.1f}, "
+          f"rough transitions {before['rough']} → {after['rough']}.", "ok")
     return redirect(url_for("playlist", playlist_id=playlist_id))
 
 

@@ -68,24 +68,38 @@
     {% endif %}
   </form>
   {% if top_genres %}
-    <p>{% for g in top_genres %}<span class="tag">{{ g.name }}</span> {% endfor %}</p>
+    <p>{% for g in top_genres %}<span class="tag{{ ' required' if g.required }}"
+          {% if g.required %}title="Only songs in this genre"{% endif %}>{% if g.required %}only {% endif %}{{ g.name }}</span> {% endfor %}</p>
   {% endif %}
 </section>
 {{ language_picker_script() }}
 
-<h2>In this playlist</h2>
+<div class="row section-head">
+  <h2>In this playlist</h2>
+  {% if tracks|length >= 3 %}
+  <form method="post" action="{{ url_for('smooth_playlist', playlist_id=pl.playlist_id) }}" class="smooth-form">
+    {% if flow_summary %}<span class="flow-note">{{ flow_summary.rough }} rough transition{{ '' if flow_summary.rough == 1 else 's' }}</span>{% endif %}
+    <button class="btn small" title="Reorder so each song flows into the next: key, tempo, energy, mood">Smooth transitions</button>
+  </form>
+  {% endif %}
+</div>
 <table>
-  <thead><tr><th>Title</th><th>Artist</th><th>Album</th><th>Year</th><th>Length</th><th>Added by</th><th></th></tr></thead>
+  <thead><tr><th class="flow-col" title="How smoothly this song follows the one above">Flow</th><th>Title</th><th>Artist</th><th>Album</th>
+    <th title="Camelot key (harmonic mixing)">Key</th><th>BPM</th><th>Year</th><th>Length</th><th>Added by</th><th></th></tr></thead>
   <tbody>
   {% for t in tracks %}
     <tr>
-      <td>{{ t.name }}</td><td>{{ t.artists }}</td><td class="muted">{{ t.album }}</td><td class="muted">{{ t.release_year or '' }}</td>
+      <td class="flow-col">{% if t.flow is not none %}<span class="flow-dot {{ 'smooth' if t.flow <= rough / 2 else ('ok' if t.flow <= rough else 'rough') }}"
+          title="transition cost {{ '%.1f'|format(t.flow) }}"></span>{% endif %}</td>
+      <td>{{ t.name }}</td><td>{{ t.artists }}</td><td class="muted">{{ t.album }}</td>
+      <td class="muted">{{ t.camelot or '' }}</td><td class="muted">{{ t.tempo|round|int if t.tempo else '' }}</td>
+      <td class="muted">{{ t.release_year or '' }}</td>
       <td>{{ t.duration_ms|mmss }}</td><td class="muted">@{{ t.added_by }}</td>
       <td><form method="post" action="{{ url_for('remove_track', playlist_id=pl.playlist_id, track_id=t.track_id) }}">
         <button class="btn small ghost" title="Remove">✕</button></form></td>
     </tr>
   {% else %}
-    <tr><td colspan="7" class="muted">Empty - start swiping, or add songs below.</td></tr>
+    <tr><td colspan="10" class="muted">Empty - start swiping, or add songs below.</td></tr>
   {% endfor %}
   </tbody>
 </table>

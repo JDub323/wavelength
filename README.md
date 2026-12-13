@@ -44,29 +44,47 @@ HOST=0.0.0.0 PORT=YOURPORT nohup python3 app.py > app.log 2>&1 &
 Then browse to `http://db8.cse.nd.edu:YOURPORT`. Use the port the course assigned you (ports are shared
 with other students). Stop it later with `pkill -f "python3 app.py"`.
 
-## Vibe playlists (advanced function)
+## Vibe playlists (advanced function 1)
 
 When creating a playlist, describe the vibe in plain words ("a nighttime drive", "rainy sunday morning coffee").
 The app picks songs whose *sound* matches, and the swipe feed keeps learning from your swipes.
 
-1. **Prompt → target.** [vibes.py](vibes.py) holds 28 hand-written reference vibes, each with target audio features
-   (energy, valence, danceability, acousticness, instrumentalness, tempo) and genre weights. The prompt and every
+1. **Splitting the prompt.** "study jazz" is two requests: a genre (jazz) and a mood (studying). Genres the prompt
+   names ("jazz", "hip hop", "r&b", ...) are pulled out and become a hard filter (`playlist_genres.required`).
+   Kaggle "genres" that are really moods (study, sleep, party, sad, chill, ...) stay in the text as mood words.
+   Era words ("90s") are pulled out too (item 6).
+2. **Mood → target.** [vibes.py](vibes.py) holds 28 hand-written reference vibes, each with target audio features
+   (energy, valence, danceability, acousticness, instrumentalness, tempo) and genre weights. The mood text and every
    reference description are turned into vectors by a small sentence-embedding model (fastembed,
    `BAAI/bge-small-en-v1.5`, CPU only). The closest references by cosine similarity are blended into one target point.
-   A genre named in the prompt ("k-pop workout") gets full weight. The target is stored on the playlist
-   (`playlists.target_*`) and the genre weights in `playlist_genres`.
-2. **Ranking in SQL.** Each track's score is a weighted squared distance between its audio features and the target
-   (z-scored, so tempo in bpm and the 0–1 features count equally), minus a genre bonus and a small popularity bonus.
-   `ORDER BY score` over all ~89k tracks takes well under a second. Songs already in the playlist or already swiped are skipped.
-3. **Swipe refinement.** A right swipe moves the target 20% of the way toward that song and raises its genres'
+   The target is stored on the playlist (`playlists.target_*`) and the genre weights in `playlist_genres`.
+3. **Genre-relative target.** A calm jazz song is calm *for jazz*. With a required genre, the target keeps its z-score
+   on each feature but moves onto that genre's mean and spread (one `AVG`/`STDDEV_POP` query per genre, cached).
+   "Workout metal" asks for the most energetic metal, not "workout-level" energy, and "study jazz" asks for the quietest jazz.
+   **Modifier words** ("intense", "mellow", "upbeat", "fast", "slow", "instrumental", "danceable", "unplugged";
+   "very"/"super" = 1.5×) are read separately, because embedding the whole prompt drowns them out: "intense workout"
+   embedded as a whole is the same as "workout". Each shifts the target a set number of std-devs on the same
+   (genre or catalog) scale, and "intense" also adds weight to hard-rock/metal/punk. "Intense workout" went from
+   EDM and dance-pop to Van Halen, AC/DC, Megadeth and Slipknot (avg energy 0.87 → 0.95).
+4. **Ranking in SQL.** Each track's score is a weighted squared distance between its audio features and the target,
+   z-scored on the genre's spread (or the catalog's), minus a genre bonus and a small popularity bonus.
+   Feature weights are **adaptive**: the further the target is from average on a feature, the more that feature
+   counts. A study vibe is extreme on energy and instrumentalness, so those dominate, and its average danceability barely matters.
+   Songs already in the playlist or already swiped are skipped. With a genre filter the query takes ~0.05 s.
+
+   | "study jazz" | top 12: avg energy | avg bpm | what came up |
+   |---|---|---|---|
+   | before | 0.31 | 99 | half lo-fi beats (the "study" genre), plus vocal swing (Aretha Franklin, Dean Martin) |
+   | after | 0.16 | 96 | Bill Evans, Lester Young, Tommy Flanagan, Billie Holiday: only jazz, the quiet end of it |
+5. **Swipe refinement.** A right swipe moves the target 20% of the way toward that song and raises its genres'
    weights. A left swipe moves the target 5% away and lowers them. Each is one `UPDATE … JOIN` statement.
-4. **Exploration.** With probability `users.exploration` (a slider on the swipe page, saved as soon as it moves),
+6. **Exploration.** With probability `users.exploration` (a slider on the swipe page, saved as soon as it moves),
    the next card is picked at random from the top 300 matches instead of the top 20.
-5. **Manual tuning.** The playlist page's Vibe sliders (energy, mood, dance, acoustic, instrumental, tempo) can be
+7. **Manual tuning.** The playlist page's Vibe sliders (energy, mood, dance, acoustic, instrumental, tempo) can be
    dragged by hand; *Update matches* saves them as the new target.
-6. **Era.** A decade or year in the prompt ("90s", "early 2000s", "classic", "2015") sets `playlists.era_start/era_end`,
+8. **Era.** A decade or year in the prompt ("90s", "early 2000s", "classic", "2015") sets `playlists.era_start/era_end`,
    which limit matches to that release-year range. Editable next to the sliders. Needs release years (below).
-7. **Languages.** Pick any number of languages from the dropdown when creating a playlist (or next to the sliders).
+9. **Languages.** Pick any number of languages from the dropdown when creating a playlist (or next to the sliders).
    The dataset has no language field, so `tracks.language` is inferred: the title's alphabet (Hangul, kana, Han,
    Cyrillic, Arabic, Indic), then language-specific genres (k-pop, sertanejo, french, ...), then instrumentalness.
    Everything else counts as English, so non-English songs filed under general genres (pop, rock) are mislabeled.
@@ -78,6 +96,34 @@ The model (~65 MB) downloads to `~/.cache/fastembed` on the first vibe prompt, s
 Without fastembed installed, the app falls back to keyword matching against the reference vibes.
 
 Set `SHOW_SQL=1` when starting the app to show the SQL each page ran at the bottom of the page.
+
+## Smooth transitions (advanced function 2)
+
+A playlist built by swiping comes out in the order songs were liked, so a quiet acoustic song can land right before
+a 170 bpm banger in a clashing key. **Smooth transitions** on the playlist page reorders it so each song flows into
+the next, the way a DJ plans a set. Code: [flow.py](flow.py).
+
+**The problem** is the Traveling Salesman Problem (open path): visit every song once while keeping the total
+"distance" between neighbours as small as possible. It is NP-hard. 20 songs have ~10^18 possible orders.
+
+1. **Transition cost, in SQL.** One self-join of `playlist_tracks` × `tracks` scores every pair of songs
+   (each pair once, `a < b`, since the cost is symmetric). The cost adds up:
+   - **key**: distance on the *Camelot wheel* DJs use for harmonic mixing. Spotify's key (0–11) and mode
+     (major/minor) are turned into a wheel position with modular arithmetic in SQL. Same key = 0; one step
+     (a fifth) or the relative major/minor = 1; further apart costs more.
+   - **tempo**: relative bpm change (log ratio, in 8% steps). Half/double time (90 → 180 bpm) counts as close.
+   - jumps in **energy**, **mood** (valence) and **loudness**.
+2. **Ordering, in Python.**
+   - Up to 12 songs: the exact best order, by Held-Karp dynamic programming, O(n²·2ⁿ). Checked against brute force.
+   - Bigger playlists: nearest-neighbour paths from up to 12 starting songs. Each is improved with **2-opt**
+     (reverse a stretch) and **or-opt** (move a run of 1–3 songs) until no move helps, with each move's
+     effect worked out in O(1). The best path wins.
+   - On 15 random 12-song playlists, the heuristic matched the exact answer 14 times (worst case 1.4% off).
+     80 songs take ~0.6 s.
+3. **Saved order.** The new order goes into `playlist_tracks.position` (one `UPDATE … CASE`). The playlist page shows
+   each song's Camelot key and bpm and a green / amber / red dot for how smoothly it follows the song above.
+
+On random 20–80 song playlists of popular tracks, smoothing cut the average transition cost by 45–60%.
 
 ### Release years from Spotify
 
@@ -104,6 +150,7 @@ Keeps existing accounts and playlists. Run once each from the project folder (ea
 python3 -m pip install --user -r requirements.txt
 mysql -u ikeating -p ikeating < migrate_vibes.sql      # vibe columns (skip if already done)
 DB_USER=ikeating python3 migrate_v2.py                  # era, release year, language columns + languages
+DB_USER=ikeating python3 migrate_v3.py                  # required genres + saved playlist order (smooth transitions)
 ```
 
 ## Schema (15 relations)
@@ -116,8 +163,8 @@ DB_USER=ikeating python3 migrate_v2.py                  # era, release year, lan
 | `track_genres` | dataset | many-to-many track ↔ genre (the CSV repeats a track once per genre) |
 | `users` | app / synthetic | username, salted password hash, exploration setting |
 | `playlists` | app / synthetic | name, owner, genre, vibe prompt, its target point in audio-feature space, era |
-| `playlist_tracks`, `playlist_collaborators` | app / synthetic | playlists' songs and shared editors |
-| `playlist_genres` | app | per-playlist genre weights used in ranking, refined by swipes |
+| `playlist_tracks`, `playlist_collaborators` | app / synthetic | playlists' songs (with their smoothed order) and shared editors |
+| `playlist_genres` | app | per-playlist genre weights used in ranking, refined by swipes; `required` = only this genre |
 | `playlist_languages` | app | languages a playlist is limited to |
 | `swipes` | app / synthetic | every left/right swipe |
 | `friendships` | app / synthetic | pending/accepted friend requests |
@@ -133,13 +180,15 @@ Start the app with `SHOW_SQL=1` so each page shows the SQL it ran at the bottom.
 2. **Insert** — **Sign up** a new account → `INSERT INTO users …` (password shown as `<password hash>`).
 3. **Query** — **Log out**, **Log in** → `SELECT … FROM users WHERE username = %s` + hash check.
 4. **Search** — Songs tab: search an artist and filter by genre. People tab: search users. My playlists tab: search inside your playlists.
-5. **Vibe playlist** — create a playlist with the vibe "a 90s nighttime drive" and a language or two. The playlist
+5. **Vibe playlist** — create a playlist with the vibe "study jazz" (shows the "only jazz" filter), or "a 90s nighttime drive" with a language or two. The playlist
    page shows the sliders, era and closest songs, with the ranking query in the SQL panel.
 6. **Tune it** — drag a slider (say, Energy up), click *Update matches*, and the closest songs change.
 7. **Swipe** — *Start swiping*, swipe a few times, go back to the playlist, and the sliders have moved.
    Raise *Exploration* to see "exploring" cards.
-8. **Update / delete** — rename the playlist or change its vibe, remove a song, delete the playlist.
-9. Log in as a seeded user to show **Your Wrapped** and the **friends feed**.
+8. **Smooth transitions** — on a playlist with 10+ songs, note the red dots, click *Smooth transitions*, and the
+   flash shows the average transition cost and rough-transition count before → after.
+9. **Update / delete** — rename the playlist or change its vibe, remove a song, delete the playlist.
+10. Log in as a seeded user to show **Your Wrapped** and the **friends feed**.
 
 All queries are parameterized (`%s` placeholders), so input like `' OR 1=1 --` is harmless.
 

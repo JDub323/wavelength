@@ -225,3 +225,12 @@ label.era input { width: 5.5rem; }
 .card input::placeholder {
        color: #C7D0D8;
 }
+/* smooth transitions */
+.smooth-form { display: flex; align-items: center; gap: .6rem; }
+.flow-note { color: var(--text); font-size: .9rem; }
+.flow-col { width: 2.2rem; text-align: center; }
+.flow-dot { display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; }
+.flow-dot.smooth { background: var(--ok); }
+.flow-dot.ok { background: #fbbf24; }
+.flow-dot.rough { background: var(--danger); }
+.tag.required { border: 1px solid var(--accent); font-weight: 600; }

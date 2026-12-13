@@ -124,6 +124,7 @@ CREATE TABLE playlist_genres (
     playlist_id INT   NOT NULL,
     genre_id    INT   NOT NULL,
     weight      FLOAT NOT NULL,
+    required    BOOLEAN NOT NULL DEFAULT FALSE,  -- named in the prompt or picked: only songs in it
     PRIMARY KEY (playlist_id, genre_id),
     FOREIGN KEY (playlist_id) REFERENCES playlists(playlist_id) ON DELETE CASCADE,
     FOREIGN KEY (genre_id)    REFERENCES genres(genre_id) ON DELETE CASCADE
@@ -134,6 +135,7 @@ CREATE TABLE playlist_tracks (
     track_id    CHAR(22) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     added_by    INT,
     added_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    position    INT,                -- order set by Smooth transitions (NULL = not ordered yet)
     PRIMARY KEY (playlist_id, track_id),
     FOREIGN KEY (playlist_id) REFERENCES playlists(playlist_id) ON DELETE CASCADE,
     FOREIGN KEY (track_id)    REFERENCES tracks(track_id),

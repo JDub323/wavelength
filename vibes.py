@@ -3,11 +3,19 @@ Spotify audio-feature space, rank tracks by distance to it in SQL, and nudge the
 as the user swipes.
 
 How a prompt becomes a target:
-  1. Each ANCHOR below is a hand-written vibe with target audio features and genre weights.
-  2. The prompt and every anchor description are embedded with a small sentence-embedding
+  1. The prompt is split into parts: genres it names ("jazz", "hip hop"), an era ("90s") and
+     the mood / activity that is left ("study"). Named genres become a hard filter.
+  2. Each ANCHOR below is a hand-written vibe with target audio features and genre weights.
+     The mood text and every anchor description are embedded with a small sentence-embedding
      model (fastembed, BAAI/bge-small-en-v1.5, runs on CPU).
   3. The closest anchors by cosine similarity are blended (softmax weights) into one target.
+  4. With a named genre, the target is moved onto that genre's own scale (relative_target):
+     "calm" jazz is calm *for jazz*, not calm for the whole catalog.
 If fastembed isn't installed, a keyword-overlap fallback picks the anchors instead.
+
+How songs are ranked (rank_sql): weighted distance on z-scores, where a feature's weight grows
+with how far the target sits from average on it. A study vibe has very low energy and very high
+instrumentalness, so those two features dominate, and a mid-range danceability barely matters.
 """
 import math
 import os
@@ -27,7 +35,57 @@ FEATURES = {
 BOUNDS = {**{f: (0.0, 1.0) for f in FEATURES}, "tempo": (40.0, 220.0)}
 
 GENRE_BONUS = 1.5       # score bonus for a genre with weight 1.0
-POPULARITY_BONUS = 1.2  # score bonus for popularity 100
+POPULARITY_BONUS = 1.0  # score bonus for popularity 100
+EMPHASIS = 1.0          # extra weight per std-dev the target is from average (see feature_weights)
+MAX_EMPHASIS = 2.5      # cap on that extra weight
+MIN_STD_SHARE = 0.5     # a genre's spread is never treated as tighter than half the catalog's
+
+# Kaggle "genres" that are really moods or activities: named in a prompt they steer the vibe
+# (and get a genre bonus) but don't restrict results to that genre. "study jazz" = jazz, for studying.
+MOOD_GENRES = {"study", "sleep", "party", "happy", "sad", "chill", "romance", "club", "dance", "children",
+               "kids", "comedy", "groove", "acoustic", "piano", "guitar"}
+GENRE_ALIASES = {"hip hop": "hip-hop", "rap": "hip-hop", "r&b": "r-n-b", "rnb": "r-n-b", "r and b": "r-n-b",
+                 "kpop": "k-pop", "jpop": "j-pop", "drum and bass": "drum-and-bass", "dnb": "drum-and-bass",
+                 "lofi": "study", "lo-fi": "study", "lo fi": "study", "edm": "edm", "rock and roll": "rock-n-roll",
+                 "rock n roll": "rock-n-roll", "metal": "metal", "classical music": "classical"}
+# Modifier words: a qualifier ("intense workout", "mellow jazz") gets drowned out when the whole prompt is
+# embedded, so these are read separately. Each pushes the target some std-devs along features (applied on the
+# genre's own scale when there is one) and can add genre weight. "very"/"super"/"extra" in front = 1.5x.
+MODIFIERS = [
+    (r"intense|hard(?:core)?|heavy|aggressive|brutal|beast mode|insane|hardest|go(?:ing)? hard",
+     {"energy": 1.0, "valence": -0.5, "acousticness": -0.6, "danceability": -0.4, "tempo": 0.4},
+     {"hard-rock": 0.8, "metal": 0.7, "punk": 0.5, "metalcore": 0.5, "rock": 0.4, "hardcore": 0.4}),
+    (r"soft|mellow|gentle|calm(?:ing)?|quiet|peaceful|soothing|light|low[- ]key",
+     {"energy": -1.0, "acousticness": 0.6, "tempo": -0.3}, {"acoustic": 0.4}),
+    (r"upbeat|energetic|lively|hype(?:d)?|pumped|high[- ]energy",
+     {"energy": 0.7, "valence": 0.5, "danceability": 0.4}, {}),
+    (r"fast|quick|high[- ]tempo|uptempo", {"tempo": 1.0, "energy": 0.3}, {}),
+    (r"slow|slowed|downtempo", {"tempo": -1.0, "energy": -0.4}, {}),
+    (r"instrumental|no (?:vocals|lyrics|words)|without (?:vocals|lyrics|words)", {"instrumentalness": 2.0}, {}),
+    (r"danceable|groovy|bouncy", {"danceability": 0.9}, {"funk": 0.3, "disco": 0.3}),
+    (r"unplugged|stripped(?: back)?", {"acousticness": 1.0, "energy": -0.4}, {"acoustic": 0.5}),
+]
+_BOOST = r"(?:very|super|extra|really|extremely|ultra)\s+"
+
+
+def read_modifiers(prompt):
+    """({feature: std-devs to shift}, {genre: weight}, [words found]) for the modifier words in a prompt."""
+    text = prompt.lower()
+    shift, genres, found = {}, {}, []
+    for pattern, deltas, gweights in MODIFIERS:
+        m = re.search(rf"\b({_BOOST})?({pattern})\b", text)
+        if not m:
+            continue
+        scale = 1.5 if m.group(1) else 1.0
+        found.append(m.group(0))
+        for f, z in deltas.items():
+            shift[f] = shift.get(f, 0) + scale * z
+        for g, w in gweights.items():
+            genres[g] = max(genres.get(g, 0), w)
+    return shift, genres, found
+
+
+_FILLER = r"\b(?:music|songs?|tracks?|playlist|vibes?|for|some|the|and|a|an|with|of|to|while|kinda|type|style)\b"
 MIN_POPULARITY = 15     # skip obscure duplicates/uploads
 
 LIKE_STEP = 0.20        # right swipe: move target 20% of the way toward the song
@@ -163,36 +221,111 @@ def _keyword_scores(prompt):
     return [len(pw & _words(f"{name} {desc}")) for name, desc, _, _ in ANCHORS]
 
 
+def split_prompt(prompt, genre_names):
+    """Pull the genres a prompt names out of it. Returns (required genres, mood genres, leftover mood text).
+
+    Longest names match first, so "heavy metal" wins over "metal". Aliases cover "hip hop", "r&b", "lofi"...
+    """
+    text = " " + re.sub(r"[^a-z0-9&-]+", " ", prompt.lower()) + " "
+    names = {g: g for g in genre_names}
+    names.update({g.replace("-", " "): g for g in genre_names})
+    names.update({a: g for a, g in GENRE_ALIASES.items() if g in genre_names})
+    required, mood = [], []
+    for phrase in sorted(names, key=len, reverse=True):
+        if f" {phrase} " in text:
+            genre = names[phrase]
+            (mood if genre in MOOD_GENRES else required).append(genre)
+            if genre not in MOOD_GENRES:  # mood words stay in the text so they still steer the embedding
+                text = text.replace(f" {phrase} ", " ")
+    # drop era words and filler so "90s jazz music" leaves nothing to embed
+    text = re.sub(r"\b(?:early|mid|late)?\s*'?(?:19|20)?\d0\s*'?s\b|\b(?:19|20)\d{2}\b", " ", text)
+    text = re.sub(_FILLER, " ", text)
+    return list(dict.fromkeys(required)), list(dict.fromkeys(mood)), " ".join(text.split())
+
+
 def match_vibe(prompt, genre_names=()):
-    """Return {"target": {feature: value}, "genres": {genre: weight}, "matches": [(anchor, share)], "method": str}."""
+    """Read a prompt. Returns None if nothing in it is recognisable, else
+    {"target": {feature: value} or None (= use the named genres' average sound),
+     "genres": {genre: weight}, "required": [genre, ...], "matches": [(anchor, share)], "method": str}."""
+    required, mood_genres, mood_text = split_prompt(prompt, genre_names)
+    shift, mod_genres, modifiers = read_modifiers(prompt)
+    # modifiers are applied as shifts, so leave them out of the text that gets embedded
+    # (on its own, "mellow" embeds closest to "happy")
+    for pattern, _, _ in MODIFIERS:
+        mood_text = re.sub(rf"\b(?:{_BOOST})?(?:{pattern})\b", " ", mood_text)
+    mood_text = " ".join(mood_text.split())
+    genres = {g: 1.0 for g in required + mood_genres}
+    result = {"target": None, "genres": dict(genres), "required": required, "matches": [], "method": "genre",
+              "shift": shift, "modifiers": modifiers}
+    for g, w in mod_genres.items():
+        if g in genre_names and g not in genres:
+            result["genres"][g] = w
+    if not mood_text:  # "jazz", "90s hip hop": just the genre
+        return result if (required or shift) else None
+
     try:
-        scores, method, temp = _embedding_scores(prompt), "embedding", TEMPERATURE
+        scores, method, temp = _embedding_scores(mood_text), "embedding", TEMPERATURE
     except ImportError:
-        scores, method, temp = _keyword_scores(prompt), "keywords", 0.5
+        scores, method, temp = _keyword_scores(mood_text), "keywords", 0.5
         if max(scores) == 0:
-            return None
+            return result if (required or shift) else None
 
     top = sorted(range(len(ANCHORS)), key=lambda i: scores[i], reverse=True)[:TOP_ANCHORS]
     best = scores[top[0]]
     raw = [math.exp((scores[i] - best) / temp) for i in top]
     shares = [r / sum(raw) for r in raw]
 
-    target = {f: sum(s * ANCHORS[i][2][f] for i, s in zip(top, shares)) for f in FEATURES}
-    genres = {}
+    result["target"] = {f: sum(s * ANCHORS[i][2][f] for i, s in zip(top, shares)) for f in FEATURES}
     for i, s in zip(top, shares):
         for g, w in ANCHORS[i][3].items():
-            genres[g] = genres.get(g, 0) + s * w
-    # a genre named outright in the prompt ("k-pop workout") counts fully
-    text = " " + re.sub(r"[^a-z0-9-]+", " ", prompt.lower()) + " "
-    for g in genre_names:
-        if f" {g} " in text or f" {g.replace('-', ' ')} " in text:
-            genres[g] = max(genres.get(g, 0), 1.0)
-    return {
-        "target": target,
-        "genres": {g: round(w, 3) for g, w in genres.items() if w >= 0.05},
-        "matches": [(ANCHORS[i][0], round(s, 2)) for i, s in zip(top, shares) if s >= 0.05],
-        "method": method,
-    }
+            if g not in required and g not in mood_genres:  # genres the prompt named keep their full 1.0
+                genres[g] = genres.get(g, 0) + s * w
+    for g, w in mod_genres.items():
+        if g in genre_names and g not in required and g not in mood_genres:
+            genres[g] = min(1.0, genres.get(g, 0) + w)
+    result["genres"] = {g: round(w, 3) for g, w in genres.items() if w >= 0.05}
+    result["matches"] = [(ANCHORS[i][0], round(s, 2)) for i, s in zip(top, shares) if s >= 0.05]
+    result["method"] = method
+    return result
+
+
+def relative_target(target, catalog_stats, genre_stats=None, shift=None):
+    """Move a catalog-scale target onto a genre's scale: keep each feature's z-score, swap the mean and spread.
+
+    The study anchor asks for energy ~1.4 std-devs below the catalog average. Inside jazz that becomes
+    1.4 std-devs below *jazz's* average energy, which is what "study jazz" means.
+    With target None (no mood given) the genre's average sound is the target.
+    Without genre_stats the catalog's scale is used. `shift` ({feature: std-devs}, from modifier words)
+    is added on the same scale, so "intense" means intense for that genre.
+    """
+    genre_stats = genre_stats or catalog_stats
+    shift = shift or {}
+    out = {}
+    for f in FEATURES:
+        g_mean, g_std = genre_stats[f]
+        if target is None:
+            value = g_mean
+        else:
+            c_mean, c_std = catalog_stats[f]
+            value = g_mean + g_std * (target[f] - c_mean) / c_std
+        value += shift.get(f, 0) * g_std
+        lo, hi = BOUNDS[f]
+        out[f] = min(hi, max(lo, value))
+    return out
+
+
+def scoring_stats(catalog_stats, genre_stats):
+    """Spread used to z-score the ranking: the genre's own (floored, so a tight genre can't blow up a feature)."""
+    if not genre_stats:
+        return catalog_stats
+    return {f: (genre_stats[f][0], max(genre_stats[f][1], MIN_STD_SHARE * catalog_stats[f][1])) for f in FEATURES}
+
+
+def feature_weights(target, stats):
+    """Per-feature weight: the base weight, boosted the further the target is from average on that feature.
+    Extreme settings are what define a vibe; a feature left near average is something the user doesn't care about."""
+    return {f: w * (1 + min(MAX_EMPHASIS, EMPHASIS * abs(target[f] - stats[f][0]) / stats[f][1]))
+            for f, w in FEATURES.items()}
 
 
 # ---------------------------------------------------------------- era: "90s", "early 2000s", "classic", "2015"
@@ -280,19 +413,21 @@ def infer_language(title, genres, instrumentalness):
 
 
 # ---------------------------------------------------------------- SQL: ranking + refinement
-def rank_sql(target, genre_weights, stats, user_id, playlist_id, limit, era=None, languages=()):
+def rank_sql(target, genre_weights, stats, user_id, playlist_id, limit, era=None, languages=(),
+             required_genres=()):
     """SQL + params ranking tracks by closeness to `target` (lower score = better match).
 
     target:        {feature: value}
     genre_weights: {genre_id: weight}
-    stats:         {feature: (mean, std)} over the catalog, for z-scoring
+    stats:         {feature: (mean, std)} for z-scoring: the catalog's, or the required genres' (scoring_stats)
     era:           (first_year, last_year) to keep, or None
     languages:     language names to keep (empty = any)
+    required_genres: genre_ids a track must have one of (empty = any)
     Excludes songs (by title) already in the playlist or already swiped for it.
     """
     # weighted squared distance on z-scores: sum of w * ((x - target) / std)^2
     dist_terms, params = [], []
-    for f, w in FEATURES.items():
+    for f, w in feature_weights(target, stats).items():
         dist_terms.append(f"(t.{f} - %s) * (t.{f} - %s) * %s")
         params += [target[f], target[f], w / stats[f][1] ** 2]
     score = " + ".join(dist_terms) + " - %s * t.popularity / 100"
@@ -321,6 +456,10 @@ def rank_sql(target, genre_weights, stats, user_id, playlist_id, limit, era=None
     if languages:
         filters += f" AND t.language IN ({', '.join('%s' for _ in languages)})"
         params += list(languages)
+    if required_genres:
+        filters += (" AND t.track_id IN (SELECT rg.track_id FROM track_genres rg"
+                    f" WHERE rg.genre_id IN ({', '.join('%s' for _ in required_genres)}))")
+        params += list(required_genres)
 
     sql = f"""
         SELECT t.track_id, ({score}) AS score
