@@ -125,7 +125,7 @@ the next, the way a DJ plans a set. Code: [flow.py](flow.py).
 
 On random 20–80 song playlists of popular tracks, smoothing cut the average transition cost by 45–60%.
 
-## Profile (Wrapped-style summary)
+## Profile: Your Vibe (a Wrapped-style summary)
 
 Click your **@username** in the top bar (or a friend's name on the home page: only friends can see each other's
 profiles). The page summarizes "your songs": every song you added to a playlist, swiped right on, or played
@@ -140,7 +140,7 @@ profiles). The page summarizes "your songs": every song you added to a playlist,
 - **Listening**: minutes, plays, most played song, and when you listen most (night owl / early bird ...).
 - **Swiping**: share of songs kept (picky / balanced / an easy crowd), most skipped genre, latest find.
 
-The home page's **Your Wrapped** card is a preview of this (personality, top genres and artists).
+The home page's **Your Vibe** card is a preview of this (personality, top genres and artists).
 
 Playlists can be deleted from the home page (✕ next to playlists you own) or from the playlist's page.
 
@@ -234,7 +234,7 @@ DB_USER=ikeating python3 migrate_v5.py                  # tracks.source (importe
 | `playlist_exports` | app | which Spotify playlist each user saved each Wavelength playlist to |
 | `swipes` | app / synthetic | every left/right swipe |
 | `friendships` | app / synthetic | pending/accepted friend requests |
-| `listening_history` | synthetic | plays with `ms_played` (drives the "Wrapped" stats) |
+| `listening_history` | synthetic | plays with `ms_played` (the listening stats on the profile) |
 
 The **Database** page (`/stats`) shows the live row count of every table.
 
@@ -256,7 +256,7 @@ Start the app with `SHOW_SQL=1` so each page shows the SQL it ran at the bottom.
 9. **Spotify** — on the Spotify page, link an account (must be on the app's user list), import a playlist and show
    the "N of M songs matched" message. Then *Save to Spotify* a smoothed playlist and *Open in Spotify*.
 10. **Update / delete** — rename the playlist or change its vibe, remove a song, delete the playlist.
-11. Log in as a seeded user to show **Your Wrapped** and the **friends feed**.
+11. Log in as a seeded user to show **Your Vibe** (with listening stats) and the **friends feed**.
 
 All queries are parameterized (`%s` placeholders), so input like `' OR 1=1 --` is harmless.
 

@@ -53,7 +53,7 @@
   </section>
 
   <section class="card wrapped accent-cyan">
-    <h2>Your Wrapped</h2>
+    <h2>Your Vibe</h2>
     {% if wrapped.personality %}
       <div class="big">{{ wrapped.personality[0] }}</div>
       <p>Your vibe is closest to <b>{{ wrapped.vibe }}</b>. Your music is {{ wrapped.headline }} of songs.</p>
@@ -61,9 +61,9 @@
         <div><h3>Top genres</h3><ol>{% for g in wrapped.top_genres[:3] %}<li>{{ g.name }}</li>{% endfor %}</ol></div>
         <div><h3>Top artists</h3><ol>{% for a in wrapped.top_artists[:3] %}<li>{{ a.name }}</li>{% endfor %}</ol></div>
       </div>
-      <a class="btn small" href="{{ url_for('my_profile') }}">See your full Wrapped →</a>
+      <a class="btn small" href="{{ url_for('my_profile') }}">See your full vibe →</a>
     {% else %}
-      <p class="muted">Your Wrapped fills in as you swipe and save songs: your listening personality, top genres
+      <p class="muted">Your Vibe fills in as you swipe and save songs: your listening personality, top genres
         and artists, and how your music compares to everything else.</p>
       <a class="btn small" href="{{ url_for('my_profile') }}">Your profile →</a>
     {% endif %}
