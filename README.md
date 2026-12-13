@@ -203,6 +203,11 @@ For testing on a laptop, add a second redirect URI `http://127.0.0.1:5043/spotif
 
 ### Release years from Spotify
 
+Playlist pages also fill in missing years on their own: when a playlist shows songs without a year, the page asks
+`POST /years`, which looks the songs up on Spotify with the viewer's linked account (one lookup per album, 25 per
+request, repeated until done) and saves the year for the whole album. Without a linked account those songs show "—".
+
+
 The dataset has no release dates. [fetch_release_years.py](fetch_release_years.py) looks them up with the Spotify
 Web API and stores them in `tracks.release_year`.
 

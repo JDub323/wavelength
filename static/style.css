@@ -310,3 +310,52 @@ a.who:hover { color: var(--accent); }
 .person .x:hover { color: var(--danger); }
 .invite { display: inline-flex; gap: .35rem; margin: 0; }
 .invite select { padding: .25rem .4rem; }
+
+/* ---------------------------------------------------------------- responsive: phones and small tablets */
+.grid { grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
+.wrapped-grid { grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); }
+img, iframe { max-width: 100%; }
+
+@media (max-width: 760px) {
+  body { font-size: 15px; }
+  input, select { font-size: 16px; }           /* 16px+ stops iPhones zooming in when a field is tapped */
+  nav { padding: .55rem .8rem; gap: .3rem; }
+  .brand { font-size: 1.3rem; }
+  .links { font-size: 1rem; gap: .25rem .9rem; }
+  main { padding: .8rem 10px 2rem; }
+  .card { padding: .9rem; border-width: 3px; }
+  .card[class*="accent-"]:hover { transform: none; }
+  .row { flex-wrap: wrap; }
+  .row.link { flex-wrap: nowrap; }
+  .column { flex-direction: row; flex-wrap: wrap; align-items: center; gap: .5rem; }
+  .two { grid-template-columns: 1fr; }
+  .create-form .inline > * { flex: 1 1 100%; }
+  .dropdown summary { max-width: none; }
+  .dropdown .menu { max-width: calc(100vw - 40px); }
+  .vibe-filters { padding-inline: 0; gap: .6rem; justify-content: flex-start; flex-wrap: wrap; }
+  .vibe-filters .dropdown summary { padding: .5rem 2rem .5rem .65rem; }
+  .sliders label { grid-template-columns: 78px 1fr 62px; gap: .4rem; }
+  .vibe .meters div, .swipe-card .meters div { grid-template-columns: 70px 1fr 70px; }
+  .section-head, .smooth-form { flex-wrap: wrap; }
+
+  /* tables: song lists drop the extra columns, other tables scroll sideways */
+  table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table.songs { display: table; }
+  .songs .opt { display: none; }
+  th, td { padding: .45rem .5rem; }
+  .flow-col { width: 1.4rem; padding-inline: .25rem; }
+
+  .swipe-card { padding: 1.2rem .9rem; }
+  .swipe-buttons { gap: 1.5rem; }
+  .btn.round { width: 72px; height: 72px; font-size: 1.4rem; }
+  .tabs { flex-wrap: wrap; }
+
+  .profile-head .match { position: static; grid-column: 1 / -1; text-align: left; }
+  .stat-row { gap: 1.2rem; }
+  .wcard { padding: 1.1rem; min-height: 0; }
+  .wcard .huge { font-size: 2.1rem; }
+  .w-hero .huge { font-size: 2.4rem; }
+  .sound-row { grid-template-columns: 5.5rem 1fr 4.6rem; gap: .5rem; }
+  .people .invite { flex-wrap: wrap; }
+  details.sql pre { font-size: .7rem; }
+}

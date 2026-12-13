@@ -115,19 +115,19 @@
   </form>
   {% endif %}
 </div>
-<table>
-  <thead><tr><th class="flow-col" title="How smoothly this song follows the one above">Flow</th><th>Title</th><th>Artist</th><th>Album</th>
-    <th title="Camelot key (harmonic mixing)">Key</th><th>BPM</th><th>Year</th><th>Length</th><th>Added by</th><th></th></tr></thead>
+<table class="songs">
+  <thead><tr><th class="flow-col" title="How smoothly this song follows the one above">Flow</th><th>Title</th><th>Artist</th><th class="opt">Album</th>
+    <th class="opt" title="Camelot key (harmonic mixing)">Key</th><th class="opt">BPM</th><th>Year</th><th class="opt">Length</th><th class="opt">Added by</th><th></th></tr></thead>
   <tbody>
   {% for t in tracks %}
     <tr>
       <td class="flow-col">{% if t.flow is not none %}<span class="flow-dot {{ 'smooth' if t.flow <= rough / 2 else ('ok' if t.flow <= rough else 'rough') }}"
           title="transition cost {{ '%.1f'|format(t.flow) }}"></span>{% endif %}</td>
       <td>{{ t.name }}{% if not t.has_audio %} <span class="tag" title="Not in the dataset: no audio data, so it doesn't shape the vibe or smoothing">no audio data</span>{% endif %}</td>
-      <td>{{ t.artists }}</td><td class="muted">{{ t.album or '' }}</td>
-      <td class="muted">{{ t.camelot or '' }}</td><td class="muted">{{ t.tempo|round|int if t.tempo else '' }}</td>
-      <td class="muted">{{ t.release_year or '' }}</td>
-      <td>{{ t.duration_ms|mmss }}</td><td class="muted">@{{ t.added_by }}</td>
+      <td>{{ t.artists }}</td><td class="muted opt">{{ t.album or '' }}</td>
+      <td class="muted opt">{{ t.camelot or '' }}</td><td class="muted opt">{{ t.tempo|round|int if t.tempo else '' }}</td>
+      <td class="muted year" data-id="{{ t.track_id }}">{{ t.release_year or '' }}</td>
+      <td class="opt">{{ t.duration_ms|mmss }}</td><td class="muted opt">@{{ t.added_by }}</td>
       <td><form method="post" action="{{ url_for('remove_track', playlist_id=pl.playlist_id, track_id=t.track_id) }}">
         <button class="btn small ghost" title="Remove">✕</button></form></td>
     </tr>
@@ -145,13 +145,13 @@
   </form>
   {% endif %}
 </div>
-<table>
-  <thead><tr><th>Title</th><th>Artist</th><th>Year</th><th>Genres</th><th></th></tr></thead>
+<table class="songs">
+  <thead><tr><th>Title</th><th>Artist</th><th>Year</th><th class="opt">Genres</th><th></th></tr></thead>
   <tbody>
   {% for t in suggestions %}
     <tr>
-      <td>{{ t.name }}</td><td>{{ t.artists }}</td><td class="muted">{{ t.release_year or '' }}</td>
-      <td>{% for gname in (t.genres or '').split(', ') if gname %}<span class="tag">{{ gname }}</span> {% endfor %}</td>
+      <td>{{ t.name }}</td><td>{{ t.artists }}</td><td class="muted year" data-id="{{ t.track_id }}">{{ t.release_year or '' }}</td>
+      <td class="opt">{% for gname in (t.genres or '').split(', ') if gname %}<span class="tag">{{ gname }}</span> {% endfor %}</td>
       <td><form method="post" action="{{ url_for('add_track', playlist_id=pl.playlist_id) }}">
         <input type="hidden" name="track_id" value="{{ t.track_id }}"><button class="btn small">+</button></form></td>
     </tr>
@@ -160,4 +160,30 @@
   {% endfor %}
   </tbody>
 </table>
+<script>
+// Fill in missing release years: the server looks them up on Spotify a batch at a time and saves them.
+(async () => {
+  const cells = [...document.querySelectorAll('td.year')].filter(td => !td.textContent.trim());
+  if (!cells.length) return;
+  cells.forEach(td => { td.textContent = '…'; td.title = 'Looking up the release year'; });
+  let ids = [...new Set(cells.map(td => td.dataset.id))], linked = true;
+  for (let round = 0; round < 12 && ids.length; round++) {
+    let d;
+    try {
+      const r = await fetch('{{ url_for("lookup_years") }}', {method: 'POST',
+        headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ids})});
+      if (!r.ok) break;
+      d = await r.json();
+    } catch (e) { break; }
+    cells.forEach(td => { const y = d.years[td.dataset.id]; if (y) { td.textContent = y; td.title = ''; } });
+    linked = d.linked;
+    ids = ids.filter(i => !d.years[i]);
+    if (!linked || !d.remaining || !d.looked_up) break;
+  }
+  cells.filter(td => td.textContent === '…').forEach(td => {
+    td.textContent = '—';
+    td.title = linked ? 'Spotify has no release date for this song' : 'Link your Spotify account (Spotify page) to look up release years';
+  });
+})();
+</script>
 {% endblock %}

@@ -1015,6 +1015,54 @@ def spotify_play():
     return jsonify(ok=True, message="Playing on your Spotify.")
 
 
+YEAR_LOOKUPS = 25  # Spotify lookups per request (one per album); the page asks again until it's done
+
+
+@app.route("/years", methods=["POST"])
+@login_required
+def lookup_years():
+    """Release years for the given tracks, filling in missing ones from Spotify with the user's linked account.
+    Every track on an album shares its release year, so it looks up one track per album and saves the year
+    for the whole album (later pages and the era filter get it too)."""
+    ids = [i for i in ((request.get_json(silent=True) or {}).get("ids") or [])[:300]
+           if isinstance(i, str) and SPOTIFY_ID_RE.match(i)]
+    if not ids:
+        return jsonify(years={}, remaining=0, looked_up=0, linked=True)
+    marks = ", ".join(["%s"] * len(ids))
+    rows = query(f"SELECT track_id, album_id, release_year FROM tracks WHERE track_id IN ({marks})", ids)
+    years = {r["track_id"]: r["release_year"] for r in rows if r["release_year"]}
+    todo = {}  # one track per album (tracks without an album are looked up on their own)
+    for r in rows:
+        if not r["release_year"]:
+            key = r["album_id"] if r["album_id"] is not None else ("track", r["track_id"])
+            todo.setdefault(key, []).append(r["track_id"])
+    looked_up, linked = 0, True
+    if todo:
+        try:
+            token = spotify_token()
+            for album, tracks in list(todo.items())[:YEAR_LOOKUPS]:
+                try:
+                    found = spotify.call(token, "GET", f"tracks/{tracks[0]}")
+                except spotify.SpotifyError as e:
+                    if e.status == 429 or e.status == 401:
+                        break  # rate limited / token trouble: stop for now, the page can try again later
+                    found = None  # unknown track: skip it
+                looked_up += 1
+                del todo[album]
+                y = (((found or {}).get("album") or {}).get("release_date") or "")[:4]
+                if not y.isdigit():
+                    continue
+                if isinstance(album, tuple):
+                    execute("UPDATE tracks SET release_year = %s WHERE track_id = %s", (int(y), tracks[0]))
+                else:
+                    execute("UPDATE tracks SET release_year = %s WHERE album_id = %s AND release_year IS NULL",
+                            (int(y), album))
+                years.update({t: int(y) for t in tracks})
+        except SpotifyNotLinked:
+            linked = False
+    return jsonify(years=years, remaining=len(todo), looked_up=looked_up, linked=linked)
+
+
 # ---------------------------------------------------------------- profile: a Wrapped-style summary
 # "Your songs": everything a user added to a playlist, swiped right on, or played
 MY_SONGS = """SELECT track_id FROM playlist_tracks WHERE added_by = %s
