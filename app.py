@@ -575,7 +575,7 @@ def delete_playlist(playlist_id):
         abort(403)
     execute("DELETE FROM playlists WHERE playlist_id = %s", (playlist_id,))
     flash(f"Deleted playlist '{pl['name']}'.", "ok")
-    return redirect(url_for("home"))
+    return redirect(url_for("home"))  # (from the playlist's own page too: it no longer exists)
 
 
 @app.route("/playlists/<int:playlist_id>/tracks", methods=["POST"])
@@ -1023,6 +1023,136 @@ def spotify_play():
     except (spotify.SpotifyError, SpotifyNotLinked) as e:
         return jsonify(ok=False, message=spotify_problem(e))
     return jsonify(ok=True, message="Playing on your Spotify.")
+
+
+# ---------------------------------------------------------------- profile: a Wrapped-style summary
+# "Your songs": everything a user added to a playlist, swiped right on, or played
+MY_SONGS = """SELECT track_id FROM playlist_tracks WHERE added_by = %s
+              UNION SELECT track_id FROM swipes WHERE user_id = %s AND liked
+              UNION SELECT track_id FROM listening_history WHERE user_id = %s"""
+SOUND_WORDS = {  # feature -> (more, less)
+    "energy": ("more energetic", "calmer"), "valence": ("happier", "moodier"),
+    "danceability": ("more danceable", "less danceable"), "acousticness": ("more acoustic", "more electronic"),
+    "instrumentalness": ("more instrumental", "more vocal"), "tempo": ("faster", "slower"),
+}
+SOUND_LABELS = {"energy": "Energy", "valence": "Mood", "danceability": "Dance", "acousticness": "Acoustic",
+                "instrumentalness": "Instrumental", "tempo": "Tempo"}
+
+
+def are_friends(a, b):
+    return query("""SELECT 1 AS x FROM friendships WHERE status = 'accepted'
+                    AND ((user_id = %s AND friend_id = %s) OR (user_id = %s AND friend_id = %s))""",
+                 (a, b, b, a), one=True) is not None
+
+
+def time_of_day(hour):
+    return ("a night owl" if hour < 5 or hour >= 22 else "an early bird" if hour < 9
+            else "a daytime listener" if hour < 17 else "an evening listener")
+
+
+def personality(energy_pct, mood_pct):
+    """Two-word label from where the user's music sits on energy and mood (percentiles vs the catalog)."""
+    if energy_pct >= 50:
+        return ("Bright & Bold", "high-energy and upbeat") if mood_pct >= 50 else ("Dark & Driven", "intense and moody")
+    return ("Sunny & Laid-back", "relaxed and cheerful") if mood_pct >= 50 else ("Moody & Mellow", "soft and reflective")
+
+
+def profile_data(uid):
+    """Everything on the profile page, from about ten aggregate queries over the user's songs and activity."""
+    mine = (uid, uid, uid)
+    d = {"counts": query("""
+        SELECT (SELECT COUNT(*) FROM swipes WHERE user_id = %s) AS swipes,
+               (SELECT COALESCE(SUM(liked), 0) FROM swipes WHERE user_id = %s) AS likes,
+               (SELECT COUNT(*) FROM playlists WHERE owner_id = %s) AS playlists,
+               (SELECT COUNT(*) FROM playlist_tracks WHERE added_by = %s) AS saved,
+               (SELECT COUNT(*) FROM listening_history WHERE user_id = %s) AS plays,
+               (SELECT COALESCE(SUM(ms_played), 0) DIV 60000 FROM listening_history WHERE user_id = %s) AS minutes,
+               (SELECT COUNT(*) FROM friendships WHERE status = 'accepted' AND (user_id = %s OR friend_id = %s))
+                   AS friends""", (uid,) * 8, one=True)}
+
+    # your sound: the average of your songs, and where that sits in the catalog (percentile per feature)
+    cols = ", ".join(f"AVG(t.{f}) AS {f}" for f in vibes.FEATURES)
+    sound = query(f"""SELECT COUNT(*) AS n, {cols} FROM ({MY_SONGS}) m JOIN tracks t ON t.track_id = m.track_id
+                      WHERE t.tempo > 0""", mine, one=True)
+    d["n_songs"] = sound["n"]
+    if sound["n"]:
+        avg = {f: float(sound[f]) for f in vibes.FEATURES}
+        below = ", ".join(f"AVG({f} < %s) AS {f}" for f in vibes.FEATURES)
+        pct = query(f"SELECT {below} FROM tracks WHERE tempo > 0", [avg[f] for f in vibes.FEATURES], one=True)
+        pct = {f: round(100 * float(pct[f])) for f in vibes.FEATURES}
+        stats = catalog_stats()
+        d["sound"] = [{"label": SOUND_LABELS[f], "value": avg[f], "pct": pct[f],
+                       "catalog": stats[f][0], "lo": vibes.BOUNDS[f][0], "hi": vibes.BOUNDS[f][1]}
+                      for f in vibes.FEATURES]
+        # the headline fact: the feature where you're furthest from the middle of the catalog
+        f = max(vibes.FEATURES, key=lambda f: abs(pct[f] - 50))
+        more, less = SOUND_WORDS[f]
+        d["headline"] = (f"Your music is {more} than {pct[f]}% of songs" if pct[f] >= 50
+                         else f"Your music is {less} than {100 - pct[f]}% of songs")
+        d["personality"] = personality(pct["energy"], pct["valence"])
+        # your vibe: the reference vibe (vibes.ANCHORS) closest to your average sound
+        z = lambda f, v: (v - stats[f][0]) / stats[f][1]
+        name, *_ = min(vibes.ANCHORS, key=lambda a: sum(w * (z(f, avg[f]) - z(f, a[2][f])) ** 2
+                                                         for f, w in vibes.FEATURES.items()))
+        d["vibe"] = name
+
+    d["top_genres"] = query(f"""
+        SELECT g.name, COUNT(*) AS n FROM ({MY_SONGS}) m
+        JOIN track_genres tg ON tg.track_id = m.track_id JOIN genres g ON g.genre_id = tg.genre_id
+        GROUP BY g.genre_id ORDER BY n DESC, g.name LIMIT 5""", mine)
+    d["genre_count"] = query(f"""
+        SELECT COUNT(DISTINCT tg.genre_id) AS n, (SELECT COUNT(*) FROM genres) AS total
+        FROM ({MY_SONGS}) m JOIN track_genres tg ON tg.track_id = m.track_id""", mine, one=True)
+    d["top_artists"] = query(f"""
+        SELECT a.name, COUNT(*) AS n FROM ({MY_SONGS}) m
+        JOIN track_artists ta ON ta.track_id = m.track_id JOIN artists a ON a.artist_id = ta.artist_id
+        GROUP BY a.artist_id ORDER BY n DESC, a.name LIMIT 5""", mine)
+    d["decade"] = query(f"""
+        SELECT FLOOR(t.release_year / 10) * 10 AS decade, COUNT(*) AS n FROM ({MY_SONGS}) m
+        JOIN tracks t ON t.track_id = m.track_id WHERE t.release_year IS NOT NULL
+        GROUP BY decade ORDER BY n DESC LIMIT 1""", mine, one=True)
+
+    d["top_song"] = query(f"""
+        SELECT t.name, {ARTISTS_OF} AS artists, COUNT(*) AS plays, SUM(lh.ms_played) DIV 60000 AS minutes
+        FROM listening_history lh JOIN tracks t ON t.track_id = lh.track_id
+        WHERE lh.user_id = %s GROUP BY t.track_id ORDER BY minutes DESC, plays DESC LIMIT 1""", (uid,), one=True)
+    hour = query("""SELECT HOUR(played_at) AS h, COUNT(*) AS n FROM listening_history WHERE user_id = %s
+                    GROUP BY h ORDER BY n DESC LIMIT 1""", (uid,), one=True)
+    d["listener"] = time_of_day(hour["h"]) if hour else None
+    d["latest_like"] = query(f"""
+        SELECT t.name, {ARTISTS_OF} AS artists FROM swipes s JOIN tracks t ON t.track_id = s.track_id
+        WHERE s.user_id = %s AND s.liked ORDER BY s.swiped_at DESC, s.swipe_id DESC LIMIT 1""", (uid,), one=True)
+    d["skipped_genre"] = query("""
+        SELECT g.name, SUM(NOT s.liked) AS skips, COUNT(*) AS n FROM swipes s
+        JOIN track_genres tg ON tg.track_id = s.track_id JOIN genres g ON g.genre_id = tg.genre_id
+        WHERE s.user_id = %s GROUP BY g.genre_id HAVING COUNT(*) >= 3 AND SUM(NOT s.liked) > 0
+        ORDER BY SUM(NOT s.liked) / COUNT(*) DESC, skips DESC LIMIT 1""", (uid,), one=True)
+    c = d["counts"]
+    if c["swipes"]:
+        rate = round(100 * int(c["likes"]) / int(c["swipes"]))
+        d["swiper"] = (rate, "an easy crowd" if rate >= 70 else "picky" if rate < 35 else "balanced")
+    return d
+
+
+@app.route("/profile")
+@login_required
+def my_profile():
+    return redirect(url_for("profile", username=session["username"]))
+
+
+@app.route("/u/<username>")
+@login_required
+def profile(username):
+    user = query("SELECT user_id, username, display_name, created_at, exploration FROM users WHERE username = %s",
+                 (username,), one=True)
+    if user is None:
+        abort(404)
+    own = user["user_id"] == session["user_id"]
+    if not own and not are_friends(user["user_id"], session["user_id"]):
+        flash(f"Only @{username}'s friends can see their profile.", "error")
+        return redirect(request.referrer or url_for("home"))
+    link = query("SELECT display_name FROM spotify_accounts WHERE user_id = %s", (user["user_id"],), one=True)
+    return render_template("profile.html", user=user, own=own, spotify=link, **profile_data(user["user_id"]))
 
 
 # ---------------------------------------------------------------- search (SELECT ... list results)

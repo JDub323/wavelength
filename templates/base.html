@@ -14,7 +14,7 @@
         <a href="{{ url_for('home') }}">Home</a>
         <a href="{{ url_for('search') }}">Search</a>
         <a href="{{ url_for('spotify_page') }}">Spotify</a>
-        <span class="who">@{{ me }}</span>
+        <a class="who" href="{{ url_for('my_profile') }}" title="Your profile">@{{ me }}</a>
         <a href="{{ url_for('logout') }}">Log out</a>
       {% else %}
         <a href="{{ url_for('login') }}">Log in</a>

@@ -125,6 +125,23 @@ the next, the way a DJ plans a set. Code: [flow.py](flow.py).
 
 On random 20–80 song playlists of popular tracks, smoothing cut the average transition cost by 45–60%.
 
+## Profile (Wrapped-style summary)
+
+Click your **@username** in the top bar (or a friend's name on the home page: only friends can see each other's
+profiles). The page summarizes "your songs": every song you added to a playlist, swiped right on, or played
+(`UNION` of `playlist_tracks`, `swipes` and `listening_history`). It shows:
+
+- **Listening personality**: where your songs' average energy and mood fall among all songs (*Bright & Bold*,
+  *Moody & Mellow*, ...), the reference vibe closest to your average sound, and a headline from your most unusual
+  feature ("Your music is calmer than 81% of songs").
+- **Your sound**: your average energy, mood, danceability, acousticness, instrumentalness and tempo, with each one's
+  percentile among all ~89k songs. One query, `AVG(feature < your value)` for every feature at once.
+- **Top genres and artists**, how many of the 114 genres you've explored, and your **favorite era** (needs release years).
+- **Listening**: minutes, plays, most played song, and when you listen most (night owl / early bird ...).
+- **Swiping**: share of songs kept (picky / balanced / an easy crowd), most skipped genre, latest find.
+
+Playlists can be deleted from the home page (✕ next to playlists you own) or from the playlist's page.
+
 ## Spotify account linking
 
 The **Spotify** page (top bar) links a Wavelength account to a Spotify account. Once linked:
