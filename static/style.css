@@ -105,13 +105,9 @@ form.inline input[name=q], form.inline input[name=name] { flex: 1 1 200px; }
 .wrapped .big { background: var(--wave); -webkit-background-clip: text; background-clip: text; color: transparent;
                 width: fit-content; }
 .big small { font-size: .9rem; font-weight: 400; color: var(--muted); -webkit-text-fill-color: var(--muted); }
-.big.small { font-size: 1.3rem; margin: .3rem 0; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
 ol { margin: 0; padding-left: 1.2rem; }
 ol li::marker { color: var(--accent); }
-
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: .75rem; }
-.tile { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: .8rem; display: grid; }
 
 table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); }
 th, td { text-align: left; padding: .5rem .75rem; border-bottom: 1px solid var(--line); vertical-align: middle; }

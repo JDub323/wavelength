@@ -78,23 +78,6 @@
   </section>
 </div>
 
-<!-- {# <section class="card">
-  <h2>What your friends are listening to</h2>
-  {% if friend_feed %}
-  <div class="tiles">
-    {% for f in friend_feed %}
-      <div class="tile">
-        <b>{{ f.display_name }}</b><span class="muted">@{{ f.username }}</span>
-        <div class="big small">{{ '{:,}'.format(f.minutes) }} min</div>
-        <span>mostly <b>{{ f.top_genre }}</b></span>
-      </div>
-    {% endfor %}
-  </div>
-  {% else %}
-    <p class="muted">No friends yet. <a href="{{ url_for('search', type='users') }}">Find people</a>.</p>
-  {% endif %}
-</section> #} -->
-
 <section class="card accent-green">
   <h2>Friends</h2>
   {% for f in friends %}

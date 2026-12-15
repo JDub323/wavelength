@@ -213,27 +213,6 @@ def home():
 
     wrapped = profile_data(uid, preview=True)  # preview of the profile page's Wrapped
 
-    # minutes per (friend, genre); the top genre per friend is picked below
-    friend_rows = query(f"""
-        SELECT u.user_id, u.username, u.display_name, g.name AS genre, SUM(lh.ms_played) AS ms
-        FROM listening_history lh
-        JOIN users u ON u.user_id = lh.user_id
-        JOIN track_genres tg ON tg.track_id = lh.track_id
-        JOIN genres g ON g.genre_id = tg.genre_id
-        WHERE lh.user_id IN ({FRIEND_IDS})
-        GROUP BY u.user_id, g.genre_id""", (uid, uid))
-    friend_minutes = {r["user_id"]: r["minutes"] for r in query(f"""
-        SELECT user_id, SUM(ms_played) DIV 60000 AS minutes FROM listening_history
-        WHERE user_id IN ({FRIEND_IDS})
-        GROUP BY user_id""", (uid, uid))}
-    best = {}
-    for r in friend_rows:
-        if r["user_id"] not in best or r["ms"] > best[r["user_id"]]["ms"]:
-            best[r["user_id"]] = r
-    friend_feed = sorted(
-        ({**r, "top_genre": r["genre"], "minutes": friend_minutes.get(uid_, 0)} for uid_, r in best.items()),
-        key=lambda r: r["minutes"], reverse=True)[:12]
-
     friends = friends_of(uid)
     requests_in = query("""
         SELECT u.user_id, u.username, u.display_name FROM friendships f
