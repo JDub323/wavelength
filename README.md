@@ -242,6 +242,29 @@ DB_USER=ikeating python3 migrate_v4.py                  # Spotify account linkin
 DB_USER=ikeating python3 migrate_v5.py                  # tracks.source (imported songs not in the dataset)
 ```
 
+## Tests
+
+Run everything from the project folder. Spotify is faked in every test, so no Spotify account is needed.
+
+```
+python -m unittest discover tests                                      # unit tests, no database needed
+TEST_DB_NAME=wavelength_test python -m unittest discover tests -v      # + end-to-end tests on a real database
+python tests/compare_versions.py --db-a wl_compare_a --db-b wl_compare_b   # origin/main vs your working tree
+```
+
+- **Unit tests** (`tests/test_units.py`) cover `db.py`, the Spotify helpers, the release-year script's retry
+  logic, the SQL helpers, template links and debug mode. The database tests are skipped unless `TEST_DB_NAME` is set.
+- **Database tests** (`tests/test_database.py`) load the dataset into `TEST_DB_NAME`, then drive the app through
+  pages, playlists, fill / swipe / smooth, sharing, Blends, Spotify import and export, release years, the
+  release-year script and the migrations. `TEST_DB_REUSE=1` skips reloading the data on later runs.
+- **Version comparison** (`tests/compare_versions.py`) runs two versions (`--old`, `--new`; default `origin/main`
+  and the working tree) through the same ~50 steps and diffs every page and the rows they leave behind.
+  Use it to check that a refactor changed nothing.
+
+**The database tests and the comparison drop and recreate every table in the databases you give them.** Use
+scratch databases, never your real one (they refuse to run on `DB_NAME`). The server and login come from `.env`
+as usual. On a shared server without `CREATE DATABASE` rights, ask for a second database to test in.
+
 ## Schema (17 relations)
 
 | Relation | Source | What it holds |

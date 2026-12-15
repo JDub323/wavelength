@@ -1,0 +1,95 @@
+"""Check that two versions of the code behave the same: run both through the same ~50 steps (signup, search,
+profiles, vibe/blend/plain playlists, fill, swipes, smoothing, sharing, Spotify import/export/play, release
+years, the release-year script; Spotify is faked) and diff every page, JSON answer and resulting row.
+
+    python tests/compare_versions.py --db-a wl_compare_a --db-b wl_compare_b              # origin/main vs working tree
+    python tests/compare_versions.py --old 50d896e --new HEAD --db-a wl_compare_a --db-b wl_compare_b
+
+WARNING: each version first runs its load_data.py into its database, which DROPS AND RECREATES EVERY TABLE
+there. Use two scratch databases (they are created if your account may). Credentials come from .env / the
+environment as usual. Takes a few minutes: the catalog is loaded twice.
+
+Expected noise: the seeded listening history is spread over "the last 180 days" from the moment it is loaded,
+so a profile's "night owl / early bird" label or a "since <month>" line can differ between the two loads.
+"""
+import argparse
+import difflib
+import io
+import json
+import os
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+TESTS = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(TESTS)
+sys.path.insert(0, ROOT)
+
+
+def export(rev, into):
+    """The files of git revision `rev`, written to the folder `into`."""
+    archive = subprocess.run(["git", "archive", "--format=tar", rev], cwd=ROOT, capture_output=True, check=True).stdout
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        try:
+            tar.extractall(into, filter="data")
+        except TypeError:  # Python older than 3.12 (no extraction filters)
+            tar.extractall(into)
+    return into
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--old", default="origin/main", help="git revision to compare from (default origin/main)")
+    ap.add_argument("--new", default=None, help="git revision to compare to (default: the working tree as it is)")
+    ap.add_argument("--db-a", required=True, help="scratch database for the old version (wiped)")
+    ap.add_argument("--db-b", required=True, help="scratch database for the new version (wiped)")
+    ap.add_argument("--dataset", default=os.path.join(ROOT, "data", "dataset.csv"))
+    args = ap.parse_args()
+
+    from config import DB
+    if DB["database"] in (args.db_a, args.db_b) or args.db_a == args.db_b:
+        sys.exit("--db-a and --db-b must be two different scratch databases, neither the app's own (DB_NAME).")
+    if not os.path.exists(args.dataset):
+        sys.exit(f"dataset not found: {args.dataset} (use --dataset)")
+
+    work = tempfile.mkdtemp(prefix="wl-compare-")
+    runs = {"old": (export(args.old, os.path.join(work, "old")), args.db_a),
+            "new": (export(args.new, os.path.join(work, "new")) if args.new else ROOT, args.db_b)}
+    results = {}
+    for name, (code_dir, db_name) in runs.items():
+        out = os.path.join(work, f"{name}.json")
+        print(f"--- {name}: {args.old if name == 'old' else args.new or 'working tree'} in {db_name}", flush=True)
+        subprocess.run([sys.executable, os.path.join(TESTS, "compare_driver.py"), code_dir, db_name, out, args.dataset],
+                       check=True)
+        results[name] = json.load(open(out, encoding="utf-8"))
+
+    old, new = results["old"], results["new"]
+    problems = 0
+    for key in ("load_tail", "catalog_checksums", "ids", "years_script", "spotify_calls"):
+        if old[key] != new[key]:
+            problems += 1
+            print(f"DIFF {key}:\n  old: {old[key]}\n  new: {new[key]}")
+    for so, sn in zip(old["steps"], new["steps"]):
+        for field in ("status", "final", "body"):
+            if so.get(field) != sn.get(field):
+                problems += 1
+                print(f"DIFF step '{so['label']}' {field}:")
+                if field == "body" and isinstance(so[field], str):
+                    a, b = so[field].replace("> <", ">\n<").splitlines(), sn[field].replace("> <", ">\n<").splitlines()
+                    print("\n".join(list(difflib.unified_diff(a, b, "old", "new", lineterm="", n=1))[:40]))
+                else:
+                    print(f"  old: {so.get(field)}\n  new: {sn.get(field)}")
+    for table in old["tables"]:
+        if old["tables"][table] != new["tables"][table]:
+            problems += 1
+            print(f"DIFF table {table}:\n  old: {old['tables'][table][:5]}\n  new: {new['tables'][table][:5]}")
+
+    print(f"\n{len(new['steps'])} steps, {len(new['tables'])} tables, {len(new['spotify_calls'])} fake Spotify calls "
+          f"compared (recordings in {work})")
+    print("NO DIFFERENCES" if not problems else f"{problems} DIFFERENCE(S)")
+    sys.exit(1 if problems else 0)
+
+
+if __name__ == "__main__":
+    main()
