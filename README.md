@@ -246,6 +246,13 @@ DB_USER=ikeating python3 migrate_v5.py                  # tracks.source (importe
 
 Run everything from the project folder. Spotify is faked in every test, so no Spotify account is needed.
 
+On db8 the Makefile does it all: `make unit` runs the tests that need no database; `make tests` backs up the
+database in `.env` (`DB_NAME`), runs every test in it and restores it afterwards, even if a test fails or you press
+Ctrl+C. `make compare` does the same around the version comparison. Both ask before wiping anything; backups
+stay in `~/wavelength-backups`.
+
+By hand:
+
 ```
 python -m unittest discover tests                                      # unit tests, no database needed
 TEST_DB_NAME=wavelength_test python -m unittest discover tests -v      # + end-to-end tests on a real database
