@@ -72,7 +72,7 @@ def main():
         out = os.path.join(work, f"{name}.json")
         print(f"--- {name}: {args.old if name == 'old' else args.new or 'working tree'} in {db_name}", flush=True)
         subprocess.run([sys.executable, os.path.join(TESTS, "compare_driver.py"), code_dir, db_name, out, args.dataset],
-                       check=True)
+                       check=True, env={**os.environ, "PYTHONHASHSEED": "0"})  # same set order in both runs
         results[name] = json.load(open(out, encoding="utf-8"))
 
     old, new = results["old"], results["new"]

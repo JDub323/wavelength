@@ -33,10 +33,16 @@ os.environ.pop("SHOW_SQL", None)
 getpass.getpass = lambda *a, **k: os.environ.get("DB_PASSWORD", "")  # the scripts prompt when it is empty
 
 record = {"steps": []}
-# load_data.py dates the synthetic activity back from datetime.now(); stop the clock at one fixed moment so both
-# versions get exactly the same seed data, to the second, however long each load takes
+# load_data.py's seed data is not reproducible on its own; pin the three things that vary between loads so both
+# versions get exactly the same rows:
+#  - it dates activity back from datetime.now(): stop the clock at one fixed moment
+#  - every password hash gets a random salt: use a fixed one
+#  - it loops over sets of track ids, whose order changes with each process's hash seed: compare_versions.py
+#    runs this driver (and so the load) with PYTHONHASHSEED=0
 FROZEN_LOAD = """
 import datetime as _dt, runpy, sys
+import werkzeug.security as _ws
+_ws.gen_salt = lambda length: "s" * length
 _real = _dt.datetime
 class _Frozen(_real):
     @classmethod
