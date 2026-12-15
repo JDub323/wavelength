@@ -1,6 +1,11 @@
 # Wavelength
 
-Flask + MySQL web app. The music catalog is the Kaggle
+Wavelength builds playlists from a vibe. Describe one in plain words ("rainy sunday morning coffee"), swipe right
+or left on songs whose sound matches, and the playlist keeps learning from your swipes. It can also put a
+playlist's songs in a smooth DJ-style order, share and blend playlists with friends, sum up your taste in a
+Wrapped-style profile, and import from and save to Spotify.
+
+Built with Flask + MySQL. The music catalog is the Kaggle
 [Spotify Tracks Dataset](https://www.kaggle.com/datasets/maharshipandya/-spotify-tracks-dataset)
 (~114k rows, ~89k unique tracks, 114 genres). Users and their activity (friends, playlists, swipes,
 listening history) are synthetic, generated on top of those real tracks.
@@ -34,7 +39,7 @@ app.py        creates the Flask app and registers the blueprints in routes/
 routes/       the pages, one blueprint each: auth, playlists (home, playlist pages, swiping), spotify,
               profile, social (collaborators, search, friends)
 core/         the logic the pages share: sql (query helpers, shared SQL), catalog, playlists, taste
-              (profiles, Blends), spotify_account, spotify_api, vibes, flow
+              (profiles, Blends), spotify_account, spotify_api, spotify_import, vibes, flow
 config.py     settings, read from .env          db.py   database connections for the scripts
 scripts/      load_data.py, fetch_release_years.py
 database/     schema.sql and migrations/
@@ -69,11 +74,11 @@ python3 scripts/load_data.py         # reads data/dataset.csv (first time only: 
 HOST=0.0.0.0 PORT=YOURPORT nohup python3 app.py > app.log 2>&1 &
 ```
 
-To update later: `git pull`, run any new script in `database/migrations/` (see "Upgrading the db8 database"),
-restart the app.
-
 Then browse to `http://db8.cse.nd.edu:YOURPORT`. Use the port the course assigned you (ports are shared
 with other students). Stop it later with `pkill -f "python3 app.py"`.
+
+To update later: `git pull`, run any new script in `database/migrations/` (see "Upgrading the db8 database"),
+restart the app.
 
 ## Vibe playlists (advanced function 1)
 
@@ -83,7 +88,7 @@ The app picks songs whose *sound* matches, and the swipe feed keeps learning fro
 1. **Splitting the prompt.** "study jazz" is two requests: a genre (jazz) and a mood (studying). Genres the prompt
    names ("jazz", "hip hop", "r&b", ...) are pulled out and become a hard filter (`playlist_genres.required`).
    Kaggle "genres" that are really moods (study, sleep, party, sad, chill, ...) stay in the text as mood words.
-   Era words ("90s") are pulled out too (item 6).
+   Era words ("90s") are pulled out too (item 8).
 2. **Mood → target.** [core/vibes.py](core/vibes.py) holds 28 hand-written reference vibes, each with target audio features
    (energy, valence, danceability, acousticness, instrumentalness, tempo) and genre weights. The mood text and every
    reference description are turned into vectors by a small sentence-embedding model (fastembed,
@@ -173,13 +178,12 @@ profiles). The page summarizes "your songs": every song you added to a playlist,
 
 The home page's **Your Vibe** card is a preview of this (personality, top genres and artists).
 
-Playlists can be deleted from the home page (✕ next to playlists you own) or from the playlist's page.
-
 ## Shared playlists and Blends
 
 - **Share a playlist**: on a playlist you own, pick a friend under "Shared with" to add them. Collaborators can swipe,
   add and remove songs, and smooth the playlist; every person's swipes shape the same vibe target. The owner can remove
-  people, and a collaborator can leave (✕ next to their name). Only the owner can delete the playlist.
+  people, and a collaborator can leave (✕ next to their name). Only the owner can delete the playlist (✕ next to
+  it on the home page, or on the playlist's page).
 - **Blend with a friend**: when creating a playlist, choose "Blend with @friend". The playlist is shared with them and
   starts from both your tastes (from each person's songs, as on the profile page):
   - the starting sound is the midpoint of your two average sounds (each person counts equally);
@@ -204,8 +208,9 @@ The **Spotify** page (top bar) links a Wavelength account to a Spotify account. 
   playlist and save back to Spotify, marked "no audio data" on the playlist page. Every ranking and averaging query
   requires `tempo > 0`, so they never shape the vibe, never show up as swipe cards, and go to the end when smoothing.
 - **Save to Spotify** (playlist page): creates a private Spotify playlist in the Wavelength order (smoothed, if you
-  smoothed it). Saving again adds only songs that are new since last time (`playlist_exports` remembers which Spotify
-  playlist it went to). *Open in Spotify* links to it.
+  smoothed it). *Update on Spotify* syncs it again: the same songs in the same order, with songs that are only on
+  the Spotify playlist kept at the end, so nothing is deleted there. `playlist_exports` remembers which Spotify
+  playlist it went to; if that one was deleted on Spotify, a new one is made. *Open in Spotify* links to it.
 - **Full songs while swiping** (Spotify Premium): *▶ Full song on my Spotify* plays the card's whole song on your
   phone, desktop app or the web player (Spotify Connect). Tick *every card* to have each new card play there.
   The in-page Spotify player only plays the whole song if you're logged into Spotify in that browser.
@@ -215,7 +220,8 @@ How the login works: OAuth Authorization Code with PKCE, so the app only needs t
 only redirects to `https://` addresses, and the app runs on `http://…:5043`. So Spotify sends the user to
 [static/spotify-callback.html](static/spotify-callback.html), served over https by the course web server, and that
 page forwards the code to the app's `/spotify/callback`. Tokens are stored in `spotify_accounts` and refreshed when
-they expire. Code: [core/spotify_api.py](core/spotify_api.py) (API calls) and [routes/spotify.py](routes/spotify.py).
+they expire. Code: [core/spotify_api.py](core/spotify_api.py) (API calls), [core/spotify_import.py](core/spotify_import.py)
+(matching imported songs to the catalog) and [routes/spotify.py](routes/spotify.py).
 
 ### Setting up Spotify (once)
 
@@ -234,11 +240,6 @@ For testing on a laptop, add a second redirect URI `http://127.0.0.1:5043/spotif
 
 ### Release years from Spotify
 
-Playlist pages also fill in missing years on their own: when a playlist shows songs without a year, the page asks
-`POST /years`, which looks the songs up on Spotify with the viewer's linked account (one lookup per album, 25 per
-request, repeated until done) and saves the year for the whole album. Without a linked account those songs show "—".
-
-
 The dataset has no release dates. [scripts/fetch_release_years.py](scripts/fetch_release_years.py) looks them up with the Spotify
 Web API and stores them in `tracks.release_year`.
 
@@ -254,6 +255,10 @@ It sits out rate-limit pauses of up to an hour. Stop it any time (`kill`), and r
 where it left off. Options: `--limit N` (stop after N lookups), `--min-popularity N`, `--rate N`; or use the app's
 client ID and secret instead of `--user` (`SPOTIFY_CLIENT_ID=... SPOTIFY_CLIENT_SECRET=... python3 scripts/fetch_release_years.py`).
 Remastered albums carry the reissue year, not the original one.
+
+Playlist pages also fill in missing years on their own: when a playlist shows songs without a year, the page asks
+`POST /years`, which looks the songs up on Spotify with the viewer's linked account (one lookup per album, 25 per
+request, repeated until done) and saves the year for the whole album. Without a linked account those songs show "—".
 
 ### Upgrading the db8 database
 
@@ -289,7 +294,7 @@ python tests/compare_versions.py --db-a wl_compare_a --db-b wl_compare_b   # ori
 ```
 
 - **Unit tests** (`tests/test_units.py`) cover `db.py`, the Spotify helpers, the release-year script's retry
-  logic, the SQL helpers, template links and debug mode. The database tests are skipped unless `TEST_DB_NAME` is set.
+  logic, the SQL helpers, that every `url_for` in the templates and routes names a real page, and debug mode. The database tests are skipped unless `TEST_DB_NAME` is set.
 - **Database tests** (`tests/test_database.py`) load the dataset into `TEST_DB_NAME`, then drive the app through
   pages, playlists, fill / swipe / smooth, sharing, Blends, Spotify import and export, release years, the
   release-year script and the migrations. `TEST_DB_REUSE=1` skips reloading the data on later runs.
@@ -343,7 +348,7 @@ Start the app with `SHOW_SQL=1` so each page shows the SQL it ran at the bottom.
 7. **Smooth transitions** — on a playlist with 10+ songs, note the red dots, click *Smooth transitions*, and the
    flash shows the average transition cost and rough-transition count before → after.
 8. **Spotify** — on the Spotify page, link an account (must be on the app's user list), import a playlist and show
-   the "N of M songs matched" message. Then *Save to Spotify* a smoothed playlist and *Open in Spotify*.
+   the message saying how many songs matched the catalog (exactly, or by title and artist). Then *Save to Spotify* a smoothed playlist and *Open in Spotify*.
 9. **Update / delete** — rename the playlist or change its vibe, remove a song, delete the playlist.
 10. Log in as a seeded user to show **Your Vibe** (with listening stats) on the home page and their profile.
 
