@@ -2,7 +2,7 @@
 profiles, vibe/blend/plain playlists, fill, swipes, smoothing, sharing, Spotify import/export/play, release
 years, the release-year script; Spotify is faked) and diff every page, JSON answer and resulting row.
 
-    python tests/compare_versions.py --db-a wl_compare_a --db-b wl_compare_b              # origin/main vs working tree
+    python tests/compare_versions.py --db-a wl_compare_a --db-b wl_compare_b              # main vs working tree
     python tests/compare_versions.py --old 50d896e --new HEAD --db-a wl_compare_a --db-b wl_compare_b
 
 WARNING: each version first runs its load_data.py into its database, which DROPS AND RECREATES EVERY TABLE
@@ -42,7 +42,8 @@ def export(rev, into):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--old", default="origin/main", help="git revision to compare from (default origin/main)")
+    ap.add_argument("--old", default="origin/main",
+                    help="git revision to compare from (default origin/main: run git fetch first so it is current)")
     ap.add_argument("--new", default=None, help="git revision to compare to (default: the working tree as it is)")
     ap.add_argument("--db-a", required=True, help="scratch database for the old version (wiped)")
     ap.add_argument("--db-b", required=True, help="scratch database for the new version (wiped)")
@@ -57,6 +58,12 @@ def main():
     if not os.path.exists(args.dataset):
         sys.exit(f"dataset not found: {args.dataset} (use --dataset)")
 
+    def describe(rev):
+        return subprocess.run(["git", "log", "-1", "--format=%h %ad %s", "--date=short", rev], cwd=ROOT,
+                              capture_output=True, text=True, check=True).stdout.strip()
+    print(f"old: {describe(args.old)}")
+    print(f"new: {describe(args.new) if args.new else 'the working tree (HEAD ' + describe('HEAD') + ' + edits)'}")
+
     work = tempfile.mkdtemp(prefix="wl-compare-")
     runs = {"old": (export(args.old, os.path.join(work, "old")), args.db_a),
             "new": (export(args.new, os.path.join(work, "new")) if args.new else ROOT, args.db_b)}
@@ -69,6 +76,10 @@ def main():
         results[name] = json.load(open(out, encoding="utf-8"))
 
     old, new = results["old"], results["new"]
+    if old["seed_checksums"] != new["seed_checksums"] or old["catalog_checksums"] != new["catalog_checksums"]:
+        print("The two versions started from different data (their load_data.py differ), so their pages can't be "
+              f"compared step by step.\n  old: {old['seed_checksums']}\n  new: {new['seed_checksums']}")
+        sys.exit(2)
     problems = 0
     for key in ("load_tail", "catalog_checksums", "ids", "years_script", "spotify_calls"):
         if old[key] != new[key]:

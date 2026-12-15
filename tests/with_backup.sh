@@ -3,7 +3,7 @@
 # even if the tests fail or you press Ctrl+C. Used by `make tests` and `make compare`; see the Makefile.
 #
 #   sh tests/with_backup.sh tests      # unit + database tests
-#   sh tests/with_backup.sh compare    # origin/main vs the working tree
+#   sh tests/with_backup.sh compare    # origin/main (or $OLD) vs the working tree
 #
 # Connection settings come from config.py / .env, exactly as the app reads them. Backups are kept in
 # $BACKUP_DIR (default ~/wavelength-backups), outside the web folder. CONFIRM=yes skips the question.
@@ -62,7 +62,7 @@ case "$mode" in
     tests)
         TEST_DB_NAME="$database" TEST_ALLOW_APP_DB=1 "$PYTHON" -m unittest discover tests -v ;;
     compare)
-        "$PYTHON" tests/compare_versions.py --db-a "$database" --db-b "$database" --allow-app-db ;;
+        "$PYTHON" tests/compare_versions.py ${OLD:+--old "$OLD"} --db-a "$database" --db-b "$database" --allow-app-db ;;
     *)
         echo "unknown mode '$mode' (tests or compare)" >&2; false ;;
 esac

@@ -33,7 +33,20 @@ os.environ.pop("SHOW_SQL", None)
 getpass.getpass = lambda *a, **k: os.environ.get("DB_PASSWORD", "")  # the scripts prompt when it is empty
 
 record = {"steps": []}
-load = subprocess.run([sys.executable, "load_data.py", dataset, "--users", "80"], cwd=code_dir, env=os.environ,
+# load_data.py dates the synthetic activity back from datetime.now(); stop the clock at one fixed moment so both
+# versions get exactly the same seed data, to the second, however long each load takes
+FROZEN_LOAD = """
+import datetime as _dt, runpy, sys
+_real = _dt.datetime
+class _Frozen(_real):
+    @classmethod
+    def now(cls, tz=None):
+        return _real(2026, 6, 1, 12, 0, 0)
+_dt.datetime = _Frozen
+sys.argv = ["load_data.py"] + sys.argv[1:]
+runpy.run_path("load_data.py", run_name="__main__")
+"""
+load = subprocess.run([sys.executable, "-c", FROZEN_LOAD, dataset, "--users", "80"], cwd=code_dir, env=os.environ,
                       capture_output=True, text=True, encoding="utf-8", errors="replace")
 assert load.returncode == 0, load.stdout[-1500:] + load.stderr[-1500:]
 record["load_tail"] = re.sub(r"in [\d.]+s", "in Ns", load.stdout.strip().splitlines()[-1])
@@ -59,6 +72,9 @@ def rows(sql, params=()):
 
 
 record["catalog_checksums"] = rows("CHECKSUM TABLE tracks, artists, albums, genres, track_genres, track_artists")
+# the synthetic users and their activity, before any step runs: must match, or the steps can't be compared
+record["seed_checksums"] = rows("""CHECKSUM TABLE users, friendships, listening_history, playlists, playlist_tracks,
+                                   playlist_collaborators, swipes""")
 
 # users: A = most friends, B = one of A's friends, C = not a friend of A
 a_id, a_name = rows("""SELECT u.user_id, u.username FROM users u JOIN friendships f

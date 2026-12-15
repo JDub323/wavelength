@@ -248,7 +248,8 @@ Run everything from the project folder. Spotify is faked in every test, so no Sp
 
 On db8 the Makefile does it all: `make unit` runs the tests that need no database; `make tests` backs up the
 database in `.env` (`DB_NAME`), runs every test in it and restores it afterwards, even if a test fails or you press
-Ctrl+C. `make compare` does the same around the version comparison. Both ask before wiping anything; backups
+Ctrl+C. `make compare` does the same around the version comparison (`make compare OLD=<commit>` picks the old
+version; the default, `origin/main`, is only as current as your last `git fetch`). Both ask before wiping anything; backups
 stay in `~/wavelength-backups`.
 
 By hand:
