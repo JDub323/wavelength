@@ -87,6 +87,7 @@ class DatabaseTests(unittest.TestCase):
     def setUpClass(cls):
         import app
         cls.app = app
+        app.app.testing = True  # an exception in a view fails the test with its traceback, not a bare 500
         # A = the user with the most accepted friends, B = one of those friends, C = not A's friend
         cls.a, cls.a_name = sql("""
             SELECT u.user_id, u.username FROM users u JOIN friendships f
@@ -240,6 +241,7 @@ class DatabaseTests(unittest.TestCase):
         client = self.client_for(self.a_name)
         with mock.patch("urllib.request.urlopen", fake):
             resp = client.post(f"/spotify/import/{fake_spotify.IMPORT_ID}")
+        self.assertEqual(resp.status_code, 302, resp.get_data(as_text=True)[:500])
         pid = int(re.search(r"/playlists/(\d+)", resp.headers["Location"]).group(1))
         self.assertEqual(sql("SELECT spotify_source_id FROM playlists WHERE playlist_id = %s", (pid,))[0][0],
                          fake_spotify.IMPORT_ID)

@@ -31,6 +31,12 @@ class SpotifyHelpers(unittest.TestCase):
         self.assertIsNone(spotify.release_year({"album": {}}))
         self.assertIsNone(spotify.release_year(None))
 
+    def test_fake_ids_look_like_spotify_ids(self):
+        import fake_spotify
+        for spotify_id in (fake_spotify.IMPORT_ID, fake_spotify.CREATED_ID,
+                           "TitleMatch000000000001", "BrandNewSong0000000001", "BrandNewSong0000000002"):
+            self.assertRegex(spotify_id, wl.SPOTIFY_ID_RE, spotify_id)
+
     def test_client_credentials_uses_basic_auth(self):
         fake = FakeSpotify()
         seen = []

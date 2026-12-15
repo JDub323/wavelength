@@ -13,8 +13,8 @@ import json
 import urllib.parse
 import zlib
 
-IMPORT_ID = "FakePlaylist00000000001"
-CREATED_ID = "NewSpotifyPlaylist00001"
+IMPORT_ID = "FakePlaylist0000000001"   # Spotify IDs are 22 characters; the app rejects anything else
+CREATED_ID = "NewSpotifyPlaylist0001"
 
 
 def fake_year(track_id):
