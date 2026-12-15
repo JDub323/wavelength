@@ -20,6 +20,8 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
+import pymysql
+
 import config
 import db
 import fake_spotify
@@ -37,6 +39,12 @@ def setUpModule():
         raise unittest.SkipTest("set TEST_DB_NAME to a scratch database to run the database tests")
     if TEST_DB == config.DB["database"]:
         raise RuntimeError(f"TEST_DB_NAME is the app's own database ({TEST_DB}); the tests would wipe it")
+    try:
+        db.connect(database=None).close()  # just the login, before spending time on the load
+    except pymysql.err.OperationalError as e:
+        raise RuntimeError(f"can't log in to MySQL as {config.DB['user']!r} on {config.DB['host']}: {e.args[1]}\n"
+                           "Put DB_HOST, DB_USER, DB_PASSWORD and DB_NAME in a .env file in the project folder "
+                           "(see README, Setup).") from None
     if os.environ.get("TEST_DB_REUSE") != "1":
         dataset = os.environ.get("TEST_DATASET", os.path.join(ROOT, "data", "dataset.csv"))
         if not os.path.exists(dataset):
