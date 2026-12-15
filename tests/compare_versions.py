@@ -12,6 +12,7 @@ two runs happen one after the other. The app's own database (DB_NAME) is refused
 Takes a few minutes: the catalog is loaded twice.
 
 Both versions start from the same data: the new version's load_data.py and schema.sql load both databases.
+Every page is compared by its HTML, so a refactor that changes no behavior shows NO DIFFERENCES.
 """
 import argparse
 import difflib

@@ -17,15 +17,31 @@ listening history) are synthetic, generated on top of those real tracks.
 
 ```
 pip install -r requirements.txt
-python load_data.py            # drops + recreates all tables, loads the CSV, generates users
+python scripts/load_data.py    # drops + recreates all tables, loads the CSV, generates users
 python app.py                  # http://127.0.0.1:5043
 ```
 
 `FLASK_DEBUG=1 python app.py` turns on the auto-reloader and the in-browser debugger. Only use it on your own
 machine: the debugger runs any Python code it is sent, and the app listens on every network interface.
 
-`python load_data.py path\to\dataset.csv --users 1000` to use another path or more synthetic users.
+`python scripts/load_data.py path\to\dataset.csv --users 1000` to use another path or more synthetic users.
 Every synthetic user's password is `password123`; the loader prints a few usernames to log in with.
+
+## Project layout
+
+```
+app.py        creates the Flask app and registers the blueprints in routes/
+routes/       the pages, one blueprint each: auth, playlists (home, playlist pages, swiping), spotify,
+              profile, social (collaborators, search, friends)
+core/         the logic the pages share: sql (query helpers, shared SQL), catalog, playlists, taste
+              (profiles, Blends), spotify_account, spotify_api, vibes, flow
+config.py     settings, read from .env          db.py   database connections for the scripts
+scripts/      load_data.py, fetch_release_years.py
+database/     schema.sql and migrations/
+templates/    static/    tests/
+```
+
+Endpoints are named after their blueprint: `url_for('playlists.playlist', playlist_id=...)`.
 
 ## Running on the course server (db8.cse.nd.edu)
 
@@ -49,11 +65,12 @@ scp data/dataset.csv NETID@db8.cse.nd.edu:/var/www/html/cse30246/wavelength/Data
 Then, back on db8:
 
 ```
-python3 load_data.py                 # reads data/dataset.csv (first time only: it replaces all data)
+python3 scripts/load_data.py         # reads data/dataset.csv (first time only: it replaces all data)
 HOST=0.0.0.0 PORT=YOURPORT nohup python3 app.py > app.log 2>&1 &
 ```
 
-To update later: `git pull`, run any new script in `migrations/` (see "Upgrading the db8 database"), restart the app.
+To update later: `git pull`, run any new script in `database/migrations/` (see "Upgrading the db8 database"),
+restart the app.
 
 Then browse to `http://db8.cse.nd.edu:YOURPORT`. Use the port the course assigned you (ports are shared
 with other students). Stop it later with `pkill -f "python3 app.py"`.
@@ -67,7 +84,7 @@ The app picks songs whose *sound* matches, and the swipe feed keeps learning fro
    names ("jazz", "hip hop", "r&b", ...) are pulled out and become a hard filter (`playlist_genres.required`).
    Kaggle "genres" that are really moods (study, sleep, party, sad, chill, ...) stay in the text as mood words.
    Era words ("90s") are pulled out too (item 6).
-2. **Mood → target.** [vibes.py](vibes.py) holds 28 hand-written reference vibes, each with target audio features
+2. **Mood → target.** [core/vibes.py](core/vibes.py) holds 28 hand-written reference vibes, each with target audio features
    (energy, valence, danceability, acousticness, instrumentalness, tempo) and genre weights. The mood text and every
    reference description are turned into vectors by a small sentence-embedding model (fastembed,
    `BAAI/bge-small-en-v1.5`, CPU only). The closest references by cosine similarity are blended into one target point.
@@ -115,7 +132,7 @@ Set `SHOW_SQL=1` when starting the app to show the SQL each page ran at the bott
 
 A playlist built by swiping comes out in the order songs were liked, so a quiet acoustic song can land right before
 a 170 bpm banger in a clashing key. **Smooth transitions** on the playlist page reorders it so each song flows into
-the next, the way a DJ plans a set. Code: [flow.py](flow.py).
+the next, the way a DJ plans a set. Code: [core/flow.py](core/flow.py).
 
 **The problem** is the Traveling Salesman Problem (open path): visit every song once while keeping the total
 "distance" between neighbours as small as possible. It is NP-hard. 20 songs have ~10^18 possible orders.
@@ -198,7 +215,7 @@ How the login works: OAuth Authorization Code with PKCE, so the app only needs t
 only redirects to `https://` addresses, and the app runs on `http://…:5043`. So Spotify sends the user to
 [static/spotify-callback.html](static/spotify-callback.html), served over https by the course web server, and that
 page forwards the code to the app's `/spotify/callback`. Tokens are stored in `spotify_accounts` and refreshed when
-they expire. Code: [spotify.py](spotify.py) (API calls) and the Spotify section of [app.py](app.py).
+they expire. Code: [core/spotify_api.py](core/spotify_api.py) (API calls) and [routes/spotify.py](routes/spotify.py).
 
 ### Setting up Spotify (once)
 
@@ -210,7 +227,7 @@ they expire. Code: [spotify.py](spotify.py) (API calls) and the Spotify section 
    `SPOTIFY_CLIENT_ID=...`. The Client ID isn't secret.
 3. **User Management** (app settings): add the Spotify name and email of everyone who will link an account.
    Apps in Spotify's Personal tier allow the owner plus **5 users**, and anyone not on the list gets an error.
-4. Run `python3 migrations/004_spotify_accounts.py` on db8 and restart the app.
+4. Run `python3 database/migrations/004_spotify_accounts.py` on db8 and restart the app.
 
 For testing on a laptop, add a second redirect URI `http://127.0.0.1:5043/spotify/callback` and start the app with
 `SPOTIFY_REDIRECT_URI=http://127.0.0.1:5043/spotify/callback`, then open http://127.0.0.1:5043 (not `localhost`).
@@ -222,35 +239,35 @@ Playlist pages also fill in missing years on their own: when a playlist shows so
 request, repeated until done) and saves the year for the whole album. Without a linked account those songs show "—".
 
 
-The dataset has no release dates. [fetch_release_years.py](fetch_release_years.py) looks them up with the Spotify
+The dataset has no release dates. [scripts/fetch_release_years.py](scripts/fetch_release_years.py) looks them up with the Spotify
 Web API and stores them in `tracks.release_year`.
 
 Run it once on db8 from the project folder, using any Wavelength account that has linked Spotify (no client secret
 needed). It runs in the background, so you can log out:
 ```
-nohup python3 -u fetch_release_years.py --user YOUR_WAVELENGTH_USERNAME > years.log 2>&1 &
+nohup python3 -u scripts/fetch_release_years.py --user YOUR_WAVELENGTH_USERNAME > years.log 2>&1 &
 tail -f years.log
 ```
 It asks Spotify about one track per album (new Spotify apps can only look up one track at a time) and copies the
 year to the rest of the album, most popular albums first: about 46,000 lookups, roughly 3-4 hours at 4 per second.
 It sits out rate-limit pauses of up to an hour. Stop it any time (`kill`), and run the same command again to continue
 where it left off. Options: `--limit N` (stop after N lookups), `--min-popularity N`, `--rate N`; or use the app's
-client ID and secret instead of `--user` (`SPOTIFY_CLIENT_ID=... SPOTIFY_CLIENT_SECRET=... python3 fetch_release_years.py`).
+client ID and secret instead of `--user` (`SPOTIFY_CLIENT_ID=... SPOTIFY_CLIENT_SECRET=... python3 scripts/fetch_release_years.py`).
 Remastered albums carry the reissue year, not the original one.
 
 ### Upgrading the db8 database
 
 For a database loaded by an older version: keeps existing accounts and playlists. Run each one your database
 hasn't had yet, in order, from the project folder (the scripts use the login in `.env`). A database loaded by the
-current `load_data.py` already has all of them. The Python ones are safe to run twice; `001_vibes.sql` is not.
+current `scripts/load_data.py` already has all of them. The Python ones are safe to run twice; `001_vibes.sql` is not.
 
 ```
 python3 -m pip install --user -r requirements.txt
-mysql -u USER -p DB_NAME < migrations/001_vibes.sql     # vibe columns
-python3 migrations/002_eras_languages.py                # era, release year, language columns + languages
-python3 migrations/003_smooth_transitions.py            # required genres + saved playlist order (smooth transitions)
-python3 migrations/004_spotify_accounts.py              # Spotify account linking
-python3 migrations/005_spotify_source.py                # tracks.source (imported songs not in the dataset)
+mysql -u USER -p DB_NAME < database/migrations/001_vibes.sql   # vibe columns
+python3 database/migrations/002_eras_languages.py             # era, release year, language columns + languages
+python3 database/migrations/003_smooth_transitions.py         # required genres + saved playlist order (smooth transitions)
+python3 database/migrations/004_spotify_accounts.py           # Spotify account linking
+python3 database/migrations/005_spotify_source.py             # tracks.source (imported songs not in the dataset)
 ```
 
 ## Tests

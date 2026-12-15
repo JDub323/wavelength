@@ -14,7 +14,7 @@ def connect(ask_password=False, create_database=False, **options):
     """A new connection to the database in config.DB. Extra keyword arguments go to pymysql.connect.
 
     ask_password:    prompt for the password if none is set (the command-line scripts, run by hand on db8).
-    create_database: create the database first if it is missing and the account may (load_data.py).
+    create_database: create the database first if it is missing and the account may (scripts/load_data.py).
     """
     params = {**DB, "charset": "utf8mb4", **options}
     if ask_password and not params["password"]:

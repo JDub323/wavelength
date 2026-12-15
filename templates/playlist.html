@@ -15,15 +15,15 @@
       <div class="people">
         <span class="muted">Shared with</span>
         {% for c in collaborators %}
-          <span class="person"><a href="{{ url_for('profile', username=c.username) }}">@{{ c.username }}</a>
+          <span class="person"><a href="{{ url_for('profile.profile', username=c.username) }}">@{{ c.username }}</a>
           {% if is_owner or c.user_id == session.user_id %}
-            <form method="post" action="{{ url_for('remove_collaborator', playlist_id=pl.playlist_id, user_id=c.user_id) }}"
+            <form method="post" action="{{ url_for('social.remove_collaborator', playlist_id=pl.playlist_id, user_id=c.user_id) }}"
                   onsubmit="return confirm('{{ 'Leave this playlist?' if c.user_id == session.user_id else 'Remove @' ~ c.username ~ ' from this playlist?' }}')">
               <button class="x" title="{{ 'Leave' if c.user_id == session.user_id else 'Remove' }}">✕</button></form>
           {% endif %}</span>
         {% else %}<span class="muted">nobody yet</span>{% endfor %}
         {% if invitable %}
-        <form method="post" action="{{ url_for('add_collaborator', playlist_id=pl.playlist_id) }}" class="invite">
+        <form method="post" action="{{ url_for('social.add_collaborator', playlist_id=pl.playlist_id) }}" class="invite">
           <select name="user_id" required>
             <option value="">Add a friend…</option>
             {% for f in invitable %}<option value="{{ f.user_id }}">@{{ f.username }}</option>{% endfor %}
@@ -35,22 +35,22 @@
       {% endif %}
     </div>
     <div class="column">
-      <a class="btn" href="{{ url_for('swipe', playlist_id=pl.playlist_id) }}">Start swiping →</a>
+      <a class="btn" href="{{ url_for('playlists.swipe', playlist_id=pl.playlist_id) }}">Start swiping →</a>
       {% if spotify_linked %}
-      <form method="post" action="{{ url_for('spotify_export', playlist_id=pl.playlist_id) }}"
+      <form method="post" action="{{ url_for('spotify.export', playlist_id=pl.playlist_id) }}"
             onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Saving…'">
         <button class="btn">{{ 'Update on Spotify' if spotify_export else 'Save to Spotify' }}</button></form>
       {% if spotify_export %}<a class="small-link" href="https://open.spotify.com/playlist/{{ spotify_export.spotify_playlist_id }}"
          target="_blank" rel="noopener">Open in Spotify ↗</a>{% endif %}
       {% else %}
-      <a class="btn" href="{{ url_for('spotify_page') }}" title="Link your Spotify account to save playlists there">Save to Spotify</a>
+      <a class="btn" href="{{ url_for('spotify.page') }}" title="Link your Spotify account to save playlists there">Save to Spotify</a>
       {% endif %}
     </div>
   </div>
 
   <details>
     <summary>Edit Playlist Details</summary>
-    <form method="post" action="{{ url_for('edit_playlist', playlist_id=pl.playlist_id) }}" class="create-form">
+    <form method="post" action="{{ url_for('playlists.edit_playlist', playlist_id=pl.playlist_id) }}" class="create-form">
       <div class="inline">
         <input name="name" value="{{ pl.name }}" required>
         <select name="genre_id">
@@ -62,7 +62,7 @@
       <button class="btn small">Save</button>
     </form>
     {% if pl.owner_id == session.user_id %}
-    <form method="post" action="{{ url_for('delete_playlist', playlist_id=pl.playlist_id) }}"
+    <form method="post" action="{{ url_for('playlists.delete_playlist', playlist_id=pl.playlist_id) }}"
           onsubmit="return confirm('Delete this playlist?')">
       <button class="btn small danger">Delete playlist</button>
     </form>
@@ -72,7 +72,7 @@
 
 <section class="card vibe">
   <h2>Vibe{% if pl.vibe_prompt %} <span class="muted">“{{ pl.vibe_prompt }}”</span>{% endif %}</h2>
-  <form method="post" action="{{ url_for('edit_target', playlist_id=pl.playlist_id) }}">
+  <form method="post" action="{{ url_for('playlists.edit_target', playlist_id=pl.playlist_id) }}">
     <div class="sliders">
       {% for label, f in [('Energy', 'energy'), ('Mood', 'valence'), ('Dance', 'danceability'),
                           ('Acoustic', 'acousticness'), ('Instrumental', 'instrumentalness')] %}
@@ -114,7 +114,7 @@
 <div class="row section-head">
   <h2>In this playlist</h2>
   {% if tracks|length >= 3 %}
-  <form method="post" action="{{ url_for('smooth_playlist', playlist_id=pl.playlist_id) }}" class="smooth-form">
+  <form method="post" action="{{ url_for('playlists.smooth_playlist', playlist_id=pl.playlist_id) }}" class="smooth-form">
     {% if flow_summary %}<span class="flow-note">{{ flow_summary.rough }} rough transition{{ '' if flow_summary.rough == 1 else 's' }}</span>{% endif %}
     <button class="btn small" title="Reorder so each song flows into the next: key, tempo, energy, mood">Smooth transitions</button>
   </form>
@@ -133,7 +133,7 @@
       <td class="muted opt">{{ t.camelot or '' }}</td><td class="muted opt">{{ t.tempo|round|int if t.tempo else '' }}</td>
       <td class="muted year" data-id="{{ t.track_id }}">{{ t.release_year or '' }}</td>
       <td class="opt">{{ t.duration_ms|mmss }}</td><td class="muted opt">@{{ t.added_by }}</td>
-      <td><form method="post" action="{{ url_for('remove_track', playlist_id=pl.playlist_id, track_id=t.track_id) }}">
+      <td><form method="post" action="{{ url_for('playlists.remove_track', playlist_id=pl.playlist_id, track_id=t.track_id) }}">
         <button class="btn small ghost" title="Remove">✕</button></form></td>
     </tr>
   {% else %}
@@ -145,7 +145,7 @@
 <div class="row section-head">
   <h2>Closest matches</h2>
   {% if suggestions %}
-  <form method="post" action="{{ url_for('fill_playlist', playlist_id=pl.playlist_id) }}">
+  <form method="post" action="{{ url_for('playlists.fill_playlist', playlist_id=pl.playlist_id) }}">
     <button class="btn small">Add all {{ suggestions|length }}</button>
   </form>
   {% endif %}
@@ -157,7 +157,7 @@
     <tr>
       <td>{{ t.name }}</td><td>{{ t.artists }}</td><td class="muted year" data-id="{{ t.track_id }}">{{ t.release_year or '' }}</td>
       <td class="opt">{% for gname in (t.genres or '').split(', ') if gname %}<span class="tag">{{ gname }}</span> {% endfor %}</td>
-      <td><form method="post" action="{{ url_for('add_track', playlist_id=pl.playlist_id) }}">
+      <td><form method="post" action="{{ url_for('playlists.add_track', playlist_id=pl.playlist_id) }}">
         <input type="hidden" name="track_id" value="{{ t.track_id }}"><button class="btn small">+</button></form></td>
     </tr>
   {% else %}
@@ -175,7 +175,7 @@
   for (let round = 0; round < 12 && ids.length; round++) {
     let d;
     try {
-      const r = await fetch('{{ url_for("lookup_years") }}', {method: 'POST',
+      const r = await fetch('{{ url_for("spotify.lookup_years") }}', {method: 'POST',
         headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ids})});
       if (!r.ok) { problem = `The server couldn't look up years (error ${r.status})`; break; }
       d = await r.json();

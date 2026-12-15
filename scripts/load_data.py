@@ -1,8 +1,8 @@
 """Load the Kaggle "Spotify Tracks Dataset" (maharshipandya) into MySQL, then generate
 synthetic users and their activity (friends, playlists, swipes, listening history).
 
-    python load_data.py                      # reads data/dataset.csv
-    python load_data.py path/to/dataset.csv --users 1000
+    python scripts/load_data.py                      # reads data/dataset.csv
+    python scripts/load_data.py path/to/dataset.csv --users 1000
 
 Download the dataset from https://www.kaggle.com/datasets/maharshipandya/-spotify-tracks-dataset
 and unzip dataset.csv into data/. Connection settings live in config.py.
@@ -20,12 +20,14 @@ from datetime import datetime, timedelta
 
 from werkzeug.security import generate_password_hash
 
-import vibes
-from config import DB
-from db import connect
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the project folder, one up
+sys.path.insert(0, ROOT)  # so config.py, db.py and core/ import from here
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_CSV = os.path.join(HERE, "data", "dataset.csv")
+from config import DB  # noqa: E402
+from core import vibes  # noqa: E402
+from db import connect  # noqa: E402
+
+DEFAULT_CSV = os.path.join(ROOT, "data", "dataset.csv")
 DEMO_PASSWORD = "password123"  # every synthetic user gets this password
 EXPECTED = ["track_id", "artists", "album_name", "track_name", "popularity", "duration_ms", "explicit",
             "danceability", "energy", "key", "loudness", "mode", "speechiness", "acousticness",
@@ -56,7 +58,7 @@ def i(v):
 
 
 def run_schema(conn):
-    with open(os.path.join(HERE, "schema.sql"), encoding="utf-8") as fh:
+    with open(os.path.join(ROOT, "database", "schema.sql"), encoding="utf-8") as fh:
         sql = re.sub(r"--[^\n]*", "", fh.read())  # drop comments so a ";" inside one can't split a statement
     with conn.cursor() as cur:
         for stmt in sql.split(";"):

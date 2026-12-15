@@ -3,12 +3,12 @@
 Every album in the database, using a Wavelength user's linked Spotify account (no client secret needed),
 in the background so it keeps going after you log out:
 
-    nohup python3 -u fetch_release_years.py --user YOUR_WAVELENGTH_USERNAME > years.log 2>&1 &
+    nohup python3 -u scripts/fetch_release_years.py --user YOUR_WAVELENGTH_USERNAME > years.log 2>&1 &
     tail -f years.log          # watch progress (Ctrl+C stops watching, not the script)
 
 Or with the app's client ID and secret instead of a linked account:
 
-    SPOTIFY_CLIENT_ID=... SPOTIFY_CLIENT_SECRET=... python3 fetch_release_years.py
+    SPOTIFY_CLIENT_ID=... SPOTIFY_CLIENT_SECRET=... python3 scripts/fetch_release_years.py
 
 Needs a Spotify developer app (https://developer.spotify.com/dashboard). Since February 2026
 new apps in Development Mode can only look tracks up one at a time (GET /v1/tracks/{id}), and the
@@ -24,8 +24,11 @@ import sys
 import time
 import urllib.parse
 
-import spotify as wl_spotify  # the app's Spotify module: tokens and Web API calls
-from db import connect, release_year_update
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the project folder, one up
+sys.path.insert(0, ROOT)  # so config.py, db.py and core/ import from here
+
+from core import spotify_api as wl_spotify  # noqa: E402  the app's Spotify module: tokens and Web API calls
+from db import connect, release_year_update  # noqa: E402
 
 
 def app_token(client_id, client_secret):

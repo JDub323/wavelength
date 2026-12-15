@@ -1,6 +1,6 @@
 """One-time upgrade: songs imported from Spotify that aren't in the dataset (keeps all data). Safe to run twice.
 
-    python3 migrations/005_spotify_source.py
+    python3 database/migrations/005_spotify_source.py
 
 Adds tracks.source ('dataset' or 'spotify'). Imported songs that aren't in the dataset are added to tracks
 with source = 'spotify' and no audio features, so they can be in playlists without affecting the vibe.
@@ -8,7 +8,8 @@ with source = 'spotify' and no audio features, so they can be in playlists witho
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # db.py etc. are in the parent folder
+# the project folder is two up (database/migrations/): config.py, db.py and core/ import from there
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from db import connect, has_column  # noqa: E402
 

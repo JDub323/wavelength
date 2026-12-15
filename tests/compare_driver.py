@@ -43,7 +43,7 @@ record = {"steps": []}
 #  - loaders before December 2026 also looped over sets, whose order follows each process's hash seed:
 #    compare_versions.py runs this driver (and so the load) with PYTHONHASHSEED=0
 FROZEN_LOAD = """
-import datetime as _dt, runpy, sys
+import datetime as _dt, os, runpy, sys
 import werkzeug.security as _ws
 _ws.gen_salt = lambda length: "s" * length
 _real = _dt.datetime
@@ -52,8 +52,10 @@ class _Frozen(_real):
     def now(cls, tz=None):
         return _real(2026, 6, 1, 12, 0, 0)
 _dt.datetime = _Frozen
-sys.argv = ["load_data.py"] + sys.argv[1:]
-runpy.run_path("load_data.py", run_name="__main__")
+loader = os.path.join("scripts", "load_data.py")  # since the December 2026 reorganization
+loader = loader if os.path.exists(loader) else "load_data.py"
+sys.argv = [loader] + sys.argv[1:]
+runpy.run_path(loader, run_name="__main__")
 """
 load = subprocess.run([sys.executable, "-c", FROZEN_LOAD, dataset, "--users", "80"], cwd=loader_dir, env=os.environ,
                       capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -67,9 +69,11 @@ urllib.request.urlopen = fake
 
 # ---- 3. the app
 random.seed(1234)
+import pymysql  # noqa: E402
+
 import app as wl  # noqa: E402
 
-conn = wl.pymysql.connect(host=os.environ.get("DB_HOST", "localhost"), port=int(os.environ.get("DB_PORT", 3306)),
+conn = pymysql.connect(host=os.environ.get("DB_HOST", "localhost"), port=int(os.environ.get("DB_PORT", 3306)),
                           user=os.environ.get("DB_USER", "root"), password=os.environ.get("DB_PASSWORD", ""),
                           database=db_name, charset="utf8mb4", autocommit=True)
 
@@ -199,7 +203,8 @@ login(a_name)
 step("delete plain", "post", f"/playlists/{plain}/delete")
 step("final profile", "get", "/profile")
 
-# ---- 4. the release-year script, on the linked account
+# ---- 4. the release-year script, on the linked account (in scripts/ since the reorganization)
+sys.path.insert(0, os.path.join(code_dir, "scripts"))
 import fetch_release_years  # noqa: E402
 sys.argv = ["fetch_release_years.py", "--user", a_name, "--limit", "25", "--rate", "1000"]
 out = io.StringIO()

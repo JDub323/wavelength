@@ -1,6 +1,6 @@
 -- One-time upgrade for a database loaded before the vibe feature (keeps all existing data).
--- Run once from the project folder:   mysql -u USER -p DB_NAME < migrations/001_vibes.sql
--- (A fresh  python3 load_data.py  already includes these changes.)
+-- Run once from the project folder:   mysql -u USER -p DB_NAME < database/migrations/001_vibes.sql
+-- (A fresh  python3 scripts/load_data.py  already includes these changes.)
 
 ALTER TABLE playlists
     ADD COLUMN vibe_prompt             VARCHAR(255),

@@ -7,7 +7,7 @@
   {% for r in requests_in %}
     <div class="row">
       <span><b>{{ r.display_name }}</b> <span class="muted">@{{ r.username }}</span></span>
-      <form method="post" action="{{ url_for('accept_friend', user_id=r.user_id) }}">
+      <form method="post" action="{{ url_for('social.accept_friend', user_id=r.user_id) }}">
         <button class="btn small">Accept</button>
       </form>
     </div>
@@ -18,7 +18,7 @@
 <div class="grid">
   <section class="card accent-blue">
     <h2>Your playlists</h2>
-    <form method="post" action="{{ url_for('create_playlist') }}" class="create-form">
+    <form method="post" action="{{ url_for('playlists.create_playlist') }}" class="create-form">
       <div class="inline">
         <input name="name" placeholder="New playlist name" required>
         <select name="genre_id">
@@ -43,13 +43,13 @@
     {{ language_picker_script() }}
     {% for p in playlists %}
       <div class="playlist-row">
-        <a class="row link" href="{{ url_for('playlist', playlist_id=p.playlist_id) }}">
+        <a class="row link" href="{{ url_for('playlists.playlist', playlist_id=p.playlist_id) }}">
           <span><b>{{ p.name }}</b> {% if p.shared %}<span class="tag">shared</span>{% endif %}
             <span class="muted">{{ p.genre or 'any genre' }}</span></span>
           <span class="muted">{{ p.n_tracks }} songs</span>
         </a>
         {% if not p.shared %}
-        <form method="post" action="{{ url_for('delete_playlist', playlist_id=p.playlist_id) }}" data-name="{{ p.name }}"
+        <form method="post" action="{{ url_for('playlists.delete_playlist', playlist_id=p.playlist_id) }}" data-name="{{ p.name }}"
               onsubmit="return confirm('Delete the playlist “' + this.dataset.name + '”? This can’t be undone.')">
           <button class="btn small ghost delete-x" title="Delete playlist" aria-label="Delete {{ p.name }}">✕</button>
         </form>
@@ -69,11 +69,11 @@
         <div><h3>Top genres</h3><ol>{% for g in wrapped.top_genres[:3] %}<li>{{ g.name }}</li>{% endfor %}</ol></div>
         <div><h3>Top artists</h3><ol>{% for a in wrapped.top_artists[:3] %}<li>{{ a.name }}</li>{% endfor %}</ol></div>
       </div>
-      <a class="btn small" href="{{ url_for('my_profile') }}">See your full vibe →</a>
+      <a class="btn small" href="{{ url_for('profile.my_profile') }}">See your full vibe →</a>
     {% else %}
       <p class="muted">Your Vibe fills in as you swipe and save songs: your listening personality, top genres
         and artists, and how your music compares to everything else.</p>
-      <a class="btn small" href="{{ url_for('my_profile') }}">Your profile →</a>
+      <a class="btn small" href="{{ url_for('profile.my_profile') }}">Your profile →</a>
     {% endif %}
   </section>
 </div>
@@ -82,10 +82,10 @@
   <h2>Friends</h2>
   {% for f in friends %}
     <div class="row">
-      <a href="{{ url_for('profile', username=f.username) }}">{{ f.display_name }} <span class="muted">@{{ f.username }}</span></a>
+      <a href="{{ url_for('profile.profile', username=f.username) }}">{{ f.display_name }} <span class="muted">@{{ f.username }}</span></a>
     </div>
   {% else %}
-    <p class="muted">No friends yet. <a href="{{ url_for('search', type='users') }}">Find people</a>.</p>
+    <p class="muted">No friends yet. <a href="{{ url_for('social.search', type='users') }}">Find people</a>.</p>
   {% endfor %}
 </section>
 

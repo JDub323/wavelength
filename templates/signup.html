@@ -11,6 +11,6 @@
     <label>Confirm password <input name="confirm" type="password" minlength="6" autocomplete="new-password" required></label>
     <button class="btn" type="submit">Sign up</button>
   </form>
-  <p class="white">Already have an account? <a class="white underline" href="{{ url_for('login') }}">Log in</a></p>
+  <p class="white">Already have an account? <a class="white underline" href="{{ url_for('auth.login') }}">Log in</a></p>
 </div>
 {% endblock %}

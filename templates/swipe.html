@@ -2,7 +2,7 @@
 {% block title %}Swipe · {{ pl.name }}{% endblock %}
 {% block content %}
 <div class="swipe">
-  <p class="muted"><a href="{{ url_for('playlist', playlist_id=pl.playlist_id) }}">← {{ pl.name }}</a>
+  <p class="muted"><a href="{{ url_for('playlists.playlist', playlist_id=pl.playlist_id) }}">← {{ pl.name }}</a>
     · {{ counts.rights or 0 }} kept · {{ counts.lefts or 0 }} skipped</p>
   {% if track %}
   <div class="card swipe-card">
@@ -49,13 +49,13 @@
       <form method="post"><input type="hidden" name="track_id" value="{{ track.track_id }}">
         <input type="hidden" name="liked" value="1"><input type="hidden" name="exploration" class="exp-carry" value="{{ (exploration * 100)|round|int }}"><button id="right" class="btn round">♥ <small>(→)</small></button></form>
     </div>
-    <a class="btn" style="margin-top:1.25rem;" href="{{ url_for('playlist', playlist_id=pl.playlist_id) }}">Save &amp; finish</a>
+    <a class="btn" style="margin-top:1.25rem;" href="{{ url_for('playlists.playlist', playlist_id=pl.playlist_id) }}">Save &amp; finish</a>
   </div>
   {% else %}
     <div class="card"><p>No more matches - try raising exploration or loosening the vibe.</p></div>
   {% endif %}
 
-  <form method="post" action="{{ url_for('set_exploration') }}" class="card explore-form" id="explore-form">
+  <form method="post" action="{{ url_for('playlists.set_exploration') }}" class="card explore-form" id="explore-form">
     <label>Exploration <output id="exp-val">{{ (exploration * 100)|round|int }}%</output>
       <input type="range" name="exploration" min="0" max="100" step="5" value="{{ (exploration * 100)|round|int }}">
     </label>
@@ -86,7 +86,7 @@
       const body = new FormData();
       body.append('track_id', playBtn.dataset.trackId);
       msg.textContent = '…';
-      fetch('{{ url_for('spotify_play') }}', { method: 'POST', body })
+      fetch('{{ url_for('spotify.play') }}', { method: 'POST', body })
         .then(r => r.json()).then(r => { msg.textContent = r.message; })
         .catch(() => { msg.textContent = 'Could not reach the app.'; });
     };

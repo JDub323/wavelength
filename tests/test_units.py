@@ -7,6 +7,7 @@ import io
 import os
 import re
 import runpy
+import sys
 import unittest
 import urllib.error
 from contextlib import redirect_stdout
@@ -16,11 +17,14 @@ import flask
 
 import app as wl
 import db
-import fetch_release_years
-import spotify
+from core import spotify_api as spotify
+from core import sql
+from core.spotify_account import SPOTIFY_ID_RE
 from fake_spotify import FakeSpotify
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+import fetch_release_years  # noqa: E402  (scripts/ isn't a package)
 
 
 class SpotifyHelpers(unittest.TestCase):
@@ -35,7 +39,7 @@ class SpotifyHelpers(unittest.TestCase):
         import fake_spotify
         for spotify_id in (fake_spotify.IMPORT_ID, fake_spotify.CREATED_ID,
                            "TitleMatch000000000001", "BrandNewSong0000000001", "BrandNewSong0000000002"):
-            self.assertRegex(spotify_id, wl.SPOTIFY_ID_RE, spotify_id)
+            self.assertRegex(spotify_id, SPOTIFY_ID_RE, spotify_id)
 
     def test_client_credentials_uses_basic_auth(self):
         fake = FakeSpotify()
@@ -123,23 +127,27 @@ class DbHelpers(unittest.TestCase):
 
 class AppSql(unittest.TestCase):
     def test_insert_rows(self):
-        with mock.patch.object(wl, "execute") as execute:
-            wl.insert_rows("playlist_tracks", ("playlist_id", "track_id"), [(1, "a"), (1, "b")], ignore=True)
-            wl.insert_rows("playlist_tracks", ("playlist_id", "track_id"), [])
+        with mock.patch.object(sql, "execute") as execute:
+            sql.insert_rows("playlist_tracks", ("playlist_id", "track_id"), [(1, "a"), (1, "b")], ignore=True)
+            sql.insert_rows("playlist_tracks", ("playlist_id", "track_id"), [])
         execute.assert_called_once_with(
             "INSERT IGNORE INTO playlist_tracks (playlist_id, track_id) VALUES (%s, %s), (%s, %s)", [1, "a", 1, "b"])
 
     def test_fragments_take_two_params(self):
         for name in ("CAN_EDIT", "FRIEND_IDS"):
-            self.assertEqual(getattr(wl, name).count("%s"), 2, name)
+            self.assertEqual(getattr(sql, name).count("%s"), 2, name)
 
 
 class AppShell(unittest.TestCase):
-    def test_template_links_exist(self):
+    def test_links_exist(self):
+        """Every url_for in the templates and the routes names a real endpoint (blueprint.view)."""
         used = set()
-        for name in os.listdir(os.path.join(ROOT, "templates")):
-            with open(os.path.join(ROOT, "templates", name), encoding="utf-8") as fh:
-                used |= set(re.findall(r"url_for\(\s*['\"]([\w.]+)['\"]", fh.read()))
+        for folder in ("templates", "routes", "core"):
+            for name in os.listdir(os.path.join(ROOT, folder)):
+                if name.endswith((".html", ".py")):
+                    with open(os.path.join(ROOT, folder, name), encoding="utf-8") as fh:
+                        used |= set(re.findall(r"url_for\(\s*['\"]([\w.]+)['\"]", fh.read()))
+        self.assertGreater(len(used), 20)
         self.assertEqual(sorted(used - set(wl.app.view_functions) - {"static"}), [])
 
     def test_pages_without_database(self):

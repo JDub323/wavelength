@@ -1,6 +1,6 @@
 """One-time upgrade for smoother vibes and Smooth transitions (keeps all data). Safe to run more than once.
 
-    python3 migrations/003_smooth_transitions.py      # login from .env; asks for the password if .env has none
+    python3 database/migrations/003_smooth_transitions.py      # login from .env; asks for the password if .env has none
 
 Adds playlist_genres.required (genres a playlist is limited to) and playlist_tracks.position
 (the order Smooth transitions saves), then marks the genres existing playlists already named.
@@ -8,9 +8,10 @@ Adds playlist_genres.required (genres a playlist is limited to) and playlist_tra
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # db.py etc. are in the parent folder
+# the project folder is two up (database/migrations/): config.py, db.py and core/ import from there
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-import vibes  # noqa: E402
+from core import vibes  # noqa: E402
 from db import connect, has_column  # noqa: E402
 
 

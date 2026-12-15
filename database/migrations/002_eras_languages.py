@@ -1,7 +1,7 @@
 """One-time upgrade for a database loaded before eras and languages existed (keeps all data).
 Safe to run more than once.
 
-    python3 migrations/002_eras_languages.py      # login from .env; asks for the password if .env has none
+    python3 database/migrations/002_eras_languages.py      # login from .env; asks for the password if .env has none
 
 Adds tracks.release_year, tracks.language, playlists.era_start/era_end and the
 playlist_languages table, then fills in every track's (inferred) language.
@@ -9,9 +9,10 @@ playlist_languages table, then fills in every track's (inferred) language.
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # db.py etc. are in the parent folder
+# the project folder is two up (database/migrations/): config.py, db.py and core/ import from there
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-import vibes  # noqa: E402
+from core import vibes  # noqa: E402
 from db import connect, has_column  # noqa: E402
 
 

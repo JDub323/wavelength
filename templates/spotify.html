@@ -9,7 +9,7 @@
     <div class="row">
       <p>Linked to <strong>{{ acct.display_name or acct.spotify_account_id }}</strong>
         <span class="muted">· since {{ acct.linked_at.strftime('%b %d, %Y') }}</span></p>
-      <form method="post" action="{{ url_for('spotify_unlink') }}" onsubmit="return confirm('Unlink your Spotify account?')">
+      <form method="post" action="{{ url_for('spotify.unlink') }}" onsubmit="return confirm('Unlink your Spotify account?')">
         <button class="btn small ghost">Unlink</button></form>
     </div>
     <ul class="spotify-perks">
@@ -20,7 +20,7 @@
   {% else %}
     <p>Link your Spotify account to import your playlists, save Wavelength playlists to Spotify,
        and play whole songs while you swipe (needs Spotify Premium).</p>
-    <a class="btn" href="{{ url_for('spotify_link_start') }}">Link Spotify account</a>
+    <a class="btn" href="{{ url_for('spotify.link_start') }}">Link Spotify account</a>
   {% endif %}
   {% if problem %}<div class="flash error">{{ problem }}</div>{% endif %}
 </section>
@@ -36,7 +36,7 @@
       <td>{{ p.name }}</td>
       <td class="muted">{{ (p.owner or {}).get('display_name') or '' }}</td>
       <td class="muted">{{ p.total if p.total is not none else '' }}</td>
-      <td><form method="post" action="{{ url_for('spotify_import', spotify_id=p.id) }}"
+      <td><form method="post" action="{{ url_for('spotify.import_playlist', spotify_id=p.id) }}"
                 onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Importing…'">
         <button class="btn small">Import</button></form></td>
     </tr>

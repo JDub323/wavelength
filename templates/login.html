@@ -9,6 +9,6 @@
     <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
     <button class="btn" type="submit">Log in</button>
   </form>
-  <p class="white">New here? <a class="white underline"href="{{ url_for('signup') }}">Create an account</a></p>
+  <p class="white">New here? <a class="white underline"href="{{ url_for('auth.signup') }}">Create an account</a></p>
 </div>
 {% endblock %}

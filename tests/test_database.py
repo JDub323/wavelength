@@ -2,7 +2,7 @@
 
     TEST_DB_NAME=wavelength_test python -m unittest discover tests -v
 
-WARNING: the tests first run load_data.py into TEST_DB_NAME, which DROPS AND RECREATES EVERY TABLE in it.
+WARNING: the tests first run scripts/load_data.py into TEST_DB_NAME, which DROPS AND RECREATES EVERY TABLE in it.
 Use a database that holds nothing you need. They refuse to run on the database in DB_NAME (.env / config)
 unless TEST_ALLOW_APP_DB=1 is set too: only do that after backing it up, and restore the backup afterwards.
 Server, user and password come from .env / environment variables as usual (see README).
@@ -53,7 +53,7 @@ def setUpModule():
         if not os.path.exists(dataset):
             raise unittest.SkipTest(f"dataset not found: {dataset} (set TEST_DATASET)")
         print(f"\nloading {dataset} into {TEST_DB} (drops its tables) ...", file=sys.stderr, flush=True)
-        load = subprocess.run([sys.executable, "load_data.py", dataset, "--users", "60"], cwd=ROOT,
+        load = subprocess.run([sys.executable, os.path.join("scripts", "load_data.py"), dataset, "--users", "60"], cwd=ROOT,
                               env={**os.environ, "DB_NAME": TEST_DB}, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if load.returncode:
             raise RuntimeError(f"load_data.py failed:\n{load.stdout[-1500:]}\n{load.stderr[-1500:]}")
@@ -118,8 +118,9 @@ class DatabaseTests(unittest.TestCase):
         return int(re.search(r"/playlists/(\d+)", resp.headers["Location"]).group(1))
 
     def ordered_ids(self, playlist_id):
+        from core.playlists import ordered_track_ids
         with self.app.app.app_context():
-            return self.app.ordered_track_ids(playlist_id)
+            return ordered_track_ids(playlist_id)
 
     def link_spotify(self, user_id):
         sql("DELETE FROM spotify_accounts WHERE user_id = %s", (user_id,))
@@ -139,7 +140,7 @@ class DatabaseTests(unittest.TestCase):
 
     def test_migrations_can_run_again(self):
         import importlib.util
-        scripts = sorted(glob.glob(os.path.join(ROOT, "migrations", "*.py")))
+        scripts = sorted(glob.glob(os.path.join(ROOT, "database", "migrations", "*.py")))
         self.assertEqual(len(scripts), 4, scripts)
         with no_password_prompt(), redirect_stdout(io.StringIO()) as out:
             for path in scripts:  # 002_... to 005_...: names that start with a digit can't be imported by name
@@ -162,14 +163,15 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(client.get("/stats").status_code, 404)
 
     def test_profile_query_counts(self):
+        from core import sql as core_sql  # every query() and execute() logs its statement through _log
         client = self.client_for(self.a_name)
-        with mock.patch.object(self.app, "query", wraps=self.app.query) as query:
+        with mock.patch.object(core_sql, "_log", wraps=core_sql._log) as log:
             client.get(f"/u/{self.b_name}")
-        sound = [c for c in query.call_args_list if "COUNT(*) AS n, AVG(" in c.args[0]]
+        sound = [c for c in log.call_args_list if "COUNT(*) AS n, AVG(" in c.args[0]]
         self.assertEqual(len(sound), 2, "the average sound of A and B, each once")
-        with mock.patch.object(self.app, "query", wraps=self.app.query) as query:
+        with mock.patch.object(core_sql, "_log", wraps=core_sql._log) as log:
             self.assertEqual(client.get("/").status_code, 200)
-        self.assertFalse([c for c in query.call_args_list if "AS swipes" in c.args[0]],
+        self.assertFalse([c for c in log.call_args_list if "AS swipes" in c.args[0]],
                          "the home page's card doesn't need the profile's counts")
 
     # ---------------------------------------------------------------- playlists
@@ -292,6 +294,7 @@ class DatabaseTests(unittest.TestCase):
                                     AND NOT release_year <=> %s""", (tid, fake_year(tid)))[0][0], 0)
 
     def test_release_year_script(self):
+        sys.path.insert(0, os.path.join(ROOT, "scripts"))
         import fetch_release_years
         self.link_spotify(self.a)
         # the script looks up one track per undated album (its first track id) and dates the whole album;

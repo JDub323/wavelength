@@ -2,9 +2,9 @@
 {% block title %}Search · Wavelength{% endblock %}
 {% block content %}
 <div class="tabs">
-  <a class="{{ 'on' if kind == 'tracks' }}" href="{{ url_for('search', type='tracks') }}">Songs</a>
-  <a class="{{ 'on' if kind == 'users' }}" href="{{ url_for('search', type='users') }}">People</a>
-  <a class="{{ 'on' if kind == 'mine' }}" href="{{ url_for('search', type='mine') }}">My playlists</a>
+  <a class="{{ 'on' if kind == 'tracks' }}" href="{{ url_for('social.search', type='tracks') }}">Songs</a>
+  <a class="{{ 'on' if kind == 'users' }}" href="{{ url_for('social.search', type='users') }}">People</a>
+  <a class="{{ 'on' if kind == 'mine' }}" href="{{ url_for('social.search', type='mine') }}">My playlists</a>
 </div>
 
 <form class="inline card" method="get">
@@ -55,7 +55,7 @@
         {% if u.friend_status == 'accepted' %}<span class="tag">friends</span>
         {% elif u.friend_status == 'pending' %}<span class="tag">pending</span>
         {% else %}
-        <form method="post" action="{{ url_for('add_friend', user_id=u.user_id) }}"><button class="btn small">Add friend</button></form>
+        <form method="post" action="{{ url_for('social.add_friend', user_id=u.user_id) }}"><button class="btn small">Add friend</button></form>
         {% endif %}
       </td>
     </tr>
@@ -68,7 +68,7 @@
   <thead><tr><th>Playlist</th><th>Title</th><th>Artist</th></tr></thead>
   <tbody>
   {% for r in results %}
-    <tr><td><a href="{{ url_for('playlist', playlist_id=r.playlist_id) }}">{{ r.playlist }}</a></td>
+    <tr><td><a href="{{ url_for('playlists.playlist', playlist_id=r.playlist_id) }}">{{ r.playlist }}</a></td>
       <td>{{ r.name }}</td><td>{{ r.artists }}</td></tr>
   {% endfor %}
   </tbody>

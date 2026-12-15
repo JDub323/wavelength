@@ -1,13 +1,14 @@
 """One-time upgrade for Spotify account linking (keeps all data). Safe to run more than once.
 
-    python3 migrations/004_spotify_accounts.py
+    python3 database/migrations/004_spotify_accounts.py
 
 Adds spotify_accounts, playlist_exports and playlists.spotify_source_id.
 """
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # db.py etc. are in the parent folder
+# the project folder is two up (database/migrations/): config.py, db.py and core/ import from there
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from db import connect, has_column  # noqa: E402
 
