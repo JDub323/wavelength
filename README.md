@@ -8,7 +8,9 @@ listening history) are synthetic, generated on top of those real tracks.
 ## Setup
 
 1. **MySQL** — any MySQL 5.7+/8.x server (local install or the course server). Put its host, user,
-   password and database name in [config.py](config.py) (or set `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`).
+   password and database name in a git-ignored `.env` file next to [config.py](config.py), one per line
+   (`DB_HOST=…`, `DB_PORT=…`, `DB_USER=…`, `DB_PASSWORD=…`, `DB_NAME=…`), or set them as environment variables.
+   Never put them in `config.py`: it is committed to git.
    The loader creates the database if your account is allowed to; otherwise create it first.
 2. **Data** — download the dataset from Kaggle and unzip `dataset.csv` into `data/`.
 3. **Install, load, run:**
@@ -16,8 +18,11 @@ listening history) are synthetic, generated on top of those real tracks.
 ```
 pip install -r requirements.txt
 python load_data.py            # drops + recreates all tables, loads the CSV, generates users
-python app.py                  # http://127.0.0.1:5000
+python app.py                  # http://127.0.0.1:5043
 ```
+
+`FLASK_DEBUG=1 python app.py` turns on the auto-reloader and the in-browser debugger. Only use it on your own
+machine: the debugger runs any Python code it is sent, and the app listens on every network interface.
 
 `python load_data.py path\to\dataset.csv --users 1000` to use another path or more synthetic users.
 Every synthetic user's password is `password123`; the loader prints a few usernames to log in with.
@@ -36,7 +41,7 @@ On db8:
 ```
 cd ~/songtinder
 python3 -m pip install --user -r requirements.txt
-nano config.py                       # MySQL host/user/password/database from the professor
+nano .env                            # DB_HOST/DB_USER/DB_PASSWORD/DB_NAME from the professor
 python3 load_data.py                 # reads data/dataset.csv
 HOST=0.0.0.0 PORT=YOURPORT nohup python3 app.py > app.log 2>&1 &
 ```
@@ -256,32 +261,28 @@ DB_USER=ikeating python3 migrate_v5.py                  # tracks.source (importe
 | `friendships` | app / synthetic | pending/accepted friend requests |
 | `listening_history` | synthetic | plays with `ms_played` (the listening stats on the profile) |
 
-The **Database** page (`/stats`) shows the live row count of every table.
-
 ## Demo script
 
 Start the app with `SHOW_SQL=1` so each page shows the SQL it ran at the bottom.
 
-1. **Real data** — open **Database** (`/stats`): row counts for all 17 relations.
-2. **Insert** — **Sign up** a new account → `INSERT INTO users …` (password shown as `<password hash>`).
-3. **Query** — **Log out**, **Log in** → `SELECT … FROM users WHERE username = %s` + hash check.
-4. **Search** — Songs tab: search an artist and filter by genre. People tab: search users. My playlists tab: search inside your playlists.
-5. **Vibe playlist** — create a playlist with the vibe "study jazz" (shows the "only jazz" filter), or "a 90s nighttime drive" with a language or two. The playlist
+1. **Insert** — **Sign up** a new account → `INSERT INTO users …` (password shown as `<password hash>`).
+2. **Query** — **Log out**, **Log in** → `SELECT … FROM users WHERE username = %s` + hash check.
+3. **Search** — Songs tab: search an artist and filter by genre. People tab: search users. My playlists tab: search inside your playlists.
+4. **Vibe playlist** — create a playlist with the vibe "study jazz" (shows the "only jazz" filter), or "a 90s nighttime drive" with a language or two. The playlist
    page shows the sliders, era and closest songs, with the ranking query in the SQL panel.
-6. **Tune it** — drag a slider (say, Energy up), click *Update matches*, and the closest songs change.
-7. **Swipe** — *Start swiping*, swipe a few times, go back to the playlist, and the sliders have moved.
+5. **Tune it** — drag a slider (say, Energy up), click *Update matches*, and the closest songs change.
+6. **Swipe** — *Start swiping*, swipe a few times, go back to the playlist, and the sliders have moved.
    Raise *Exploration* to see "exploring" cards.
-8. **Smooth transitions** — on a playlist with 10+ songs, note the red dots, click *Smooth transitions*, and the
+7. **Smooth transitions** — on a playlist with 10+ songs, note the red dots, click *Smooth transitions*, and the
    flash shows the average transition cost and rough-transition count before → after.
-9. **Spotify** — on the Spotify page, link an account (must be on the app's user list), import a playlist and show
+8. **Spotify** — on the Spotify page, link an account (must be on the app's user list), import a playlist and show
    the "N of M songs matched" message. Then *Save to Spotify* a smoothed playlist and *Open in Spotify*.
-10. **Update / delete** — rename the playlist or change its vibe, remove a song, delete the playlist.
-11. Log in as a seeded user to show **Your Vibe** (with listening stats) and the **friends feed**.
+9. **Update / delete** — rename the playlist or change its vibe, remove a song, delete the playlist.
+10. Log in as a seeded user to show **Your Vibe** (with listening stats) and the **friends feed**.
 
 All queries are parameterized (`%s` placeholders), so input like `' OR 1=1 --` is harmless.
 
 ## Still planned
 
 1. **In-browser full-song playback** — the Web Playback SDK needs the app served over https.
-2. **Collaborative playlists** — invite friends (`playlist_collaborators`), see who added each song.
-3. **Real listening stats** — import recently-played from Spotify into `listening_history`.
+2. **Real listening stats** — import recently-played from Spotify into `listening_history`.

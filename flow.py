@@ -70,10 +70,6 @@ def cost_matrix(rows):
     return cost
 
 
-def path_cost(order, cost):
-    return sum(cost.get((a, b), 0) for a, b in zip(order, order[1:]))
-
-
 # ---------------------------------------------------------------- ordering
 def _held_karp(n, d):
     """Exact cheapest open path through all n nodes. best[mask][j] = cheapest path visiting `mask`, ending at j."""

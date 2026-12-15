@@ -1,5 +1,7 @@
-
 data/
 .venv/
 __pycache__/
-
+.env
+.mariadb/
+.claude/
+*.log

@@ -623,14 +623,6 @@ def swipe(playlist_id):
                            exploring=exploring, exploration=exploration, spotify_linked=spotify_link() is not None)
 
 
-@app.route("/playlists/<int:playlist_id>/finish")
-@login_required
-def finish_swiping(playlist_id):
-    pl = playlist_or_404(playlist_id)
-    flash(f"Saved your picks to '{pl['name']}'.", "ok")
-    return redirect(url_for("home"))
-
-
 @app.route("/settings/exploration", methods=["POST"])
 @login_required
 def set_exploration():
@@ -944,51 +936,6 @@ def spotify_import(spotify_id):
         msg += f" {repeats} repeat{'s' if repeats != 1 else ''} dropped."
     flash(msg, "ok")
     return redirect(url_for("playlist", playlist_id=playlist_id))
-
-
-# @app.route("/playlists/<int:playlist_id>/spotify/export", methods=["POST"])
-# @login_required
-# def spotify_export(playlist_id):
-#     """Save the playlist to the user's Spotify, in its (smoothed) order. Exporting again adds songs that
-#     are new since last time to the same Spotify playlist."""
-#     pl = playlist_or_404(playlist_id)
-#     ids = [r["track_id"] for r in query("""
-#         SELECT track_id FROM playlist_tracks WHERE playlist_id = %s
-#         ORDER BY position IS NULL, position, added_at DESC""", (playlist_id,))]
-#     if not ids:
-#         flash("The playlist is empty.", "error")
-#         return redirect(url_for("playlist", playlist_id=playlist_id))
-#     try:
-#         token = spotify_token()
-#         prev = query("SELECT spotify_playlist_id FROM playlist_exports WHERE playlist_id = %s AND user_id = %s",
-#                      (playlist_id, session["user_id"]), one=True)
-#         sp_id, already = prev and prev["spotify_playlist_id"], set()
-#         if sp_id:
-#             try:
-#                 already = {t["id"] for t in map(spotify.track_of, spotify.paged(
-#                     token, f"/playlists/{sp_id}/items", {"limit": 100}, 10000)) if t}
-#             except spotify.SpotifyError as e:
-#                 if e.status not in (403, 404):
-#                     raise
-#                 sp_id = None  # deleted (or no longer ours) on Spotify: make a new one
-#         if not sp_id:
-#             about = f"Made with Wavelength. Vibe: {pl['vibe_prompt']}" if pl["vibe_prompt"] else "Made with Wavelength"
-#             sp_id = spotify.call(token, "POST", "/me/playlists",
-#                                  body={"name": pl["name"], "description": about[:300], "public": False})["id"]
-#             execute("""INSERT INTO playlist_exports (playlist_id, user_id, spotify_playlist_id) VALUES (%s, %s, %s)
-#                        ON DUPLICATE KEY UPDATE spotify_playlist_id = VALUES(spotify_playlist_id),
-#                                                exported_at = CURRENT_TIMESTAMP""",
-#                     (playlist_id, session["user_id"], sp_id))
-#         new = [tid for tid in ids if tid not in already]
-#         for i in range(0, len(new), 100):
-#             spotify.call(token, "POST", f"/playlists/{sp_id}/items",
-#                          body={"uris": [f"spotify:track:{tid}" for tid in new[i:i + 100]]})
-#     except (spotify.SpotifyError, SpotifyNotLinked) as e:
-#         flash(spotify_problem(e), "error")
-#         return redirect(url_for("playlist", playlist_id=playlist_id))
-#     flash(f"Saved to Spotify: {len(new)} song{'s' if len(new) != 1 else ''} added"
-#           + (f" ({len(already)} were already there)." if already else "."), "ok")
-#     return redirect(url_for("playlist", playlist_id=playlist_id))
 
 
 @app.route("/playlists/<int:playlist_id>/spotify/export", methods=["POST"])
@@ -1451,19 +1398,6 @@ def accept_friend(user_id):
     return redirect(url_for("home"))
 
 
-# ---------------------------------------------------------------- database stats (proves "real data")
-# @app.route("/stats")
-# def stats():
-#     tables = [r["name"] for r in query("""
-#         SELECT table_name AS name FROM information_schema.tables
-#         WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY table_name""")]
-#     counts = [(t, query(f"SELECT COUNT(*) AS n FROM `{t}`", one=True)["n"]) for t in tables]
-#     top_genres = query("""
-#         SELECT g.name, COUNT(*) AS n FROM track_genres tg JOIN genres g ON g.genre_id = tg.genre_id
-#         GROUP BY g.genre_id ORDER BY n DESC LIMIT 10""")
-#     return render_template("stats.html", counts=counts, total=sum(n for _, n in counts), top_genres=top_genres)
-
-
 @app.template_filter("mmss")
 def mmss(ms):
     if not ms:
@@ -1473,8 +1407,7 @@ def mmss(ms):
 
 
 if __name__ == "__main__":
-    # On the course server: HOST=0.0.0.0 PORT=<your port> python3 app.py
-    # app.run(host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", "5000")),
-    #         debug=os.environ.get("FLASK_DEBUG", "1" if os.environ.get("HOST") is None else "0") == "1")
+    # Listens on every interface (the course server needs that). Debug mode is opt-in (FLASK_DEBUG=1):
+    # its in-browser debugger runs any code it is sent, so never turn it on where others can reach the port.
     app.run(host=os.environ.get("HOST", "0.0.0.0"), port=int(os.environ.get("PORT", "5043")),
-            debug=os.environ.get("FLASK_DEBUG", "1" if os.environ.get("HOST") is None else "0") == "1")
+            debug=os.environ.get("FLASK_DEBUG") == "1")

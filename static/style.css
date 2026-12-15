@@ -210,11 +210,6 @@ label.era input { width: 5.5rem; }
     flex-direction: column;
     gap: 1rem;
 }
-.successMessage {
-       display: none;
-       margin-bottom: 0.5rem;
-       margin-top: 1rem;
-}
 .white {
        color: white;
 }
