@@ -263,7 +263,15 @@ python tests/compare_versions.py --db-a wl_compare_a --db-b wl_compare_b   # ori
 
 **The database tests and the comparison drop and recreate every table in the databases you give them.** Use
 scratch databases, never your real one (they refuse to run on `DB_NAME`). The server and login come from `.env`
-as usual. On a shared server without `CREATE DATABASE` rights, ask for a second database to test in.
+as usual. On a shared server without `CREATE DATABASE` rights you can test in the app's own database if
+you back it up first and restore it afterwards (this deletes accounts, playlists and Spotify links until the restore):
+
+```
+mysqldump --no-tablespaces -u USER -p DB_NAME > backup.sql
+TEST_DB_NAME=DB_NAME TEST_ALLOW_APP_DB=1 python3 -m unittest discover tests -v
+python3 tests/compare_versions.py --db-a DB_NAME --db-b DB_NAME --allow-app-db
+mysql -u USER -p DB_NAME < backup.sql
+```
 
 ## Schema (17 relations)
 

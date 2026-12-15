@@ -6,8 +6,10 @@ years, the release-year script; Spotify is faked) and diff every page, JSON answ
     python tests/compare_versions.py --old 50d896e --new HEAD --db-a wl_compare_a --db-b wl_compare_b
 
 WARNING: each version first runs its load_data.py into its database, which DROPS AND RECREATES EVERY TABLE
-there. Use two scratch databases (they are created if your account may). Credentials come from .env / the
-environment as usual. Takes a few minutes: the catalog is loaded twice.
+there. Use scratch databases (created if your account may); --db-a and --db-b may be the same one, since the
+two runs happen one after the other. The app's own database (DB_NAME) is refused unless you pass
+--allow-app-db: only do that after backing it up. Credentials come from .env / the environment as usual.
+Takes a few minutes: the catalog is loaded twice.
 
 Expected noise: the seeded listening history is spread over "the last 180 days" from the moment it is loaded,
 so a profile's "night owl / early bird" label or a "since <month>" line can differ between the two loads.
@@ -45,11 +47,13 @@ def main():
     ap.add_argument("--db-a", required=True, help="scratch database for the old version (wiped)")
     ap.add_argument("--db-b", required=True, help="scratch database for the new version (wiped)")
     ap.add_argument("--dataset", default=os.path.join(ROOT, "data", "dataset.csv"))
+    ap.add_argument("--allow-app-db", action="store_true", help="allow DB_NAME itself (back it up first!)")
     args = ap.parse_args()
 
     from config import DB
-    if DB["database"] in (args.db_a, args.db_b) or args.db_a == args.db_b:
-        sys.exit("--db-a and --db-b must be two different scratch databases, neither the app's own (DB_NAME).")
+    if DB["database"] in (args.db_a, args.db_b) and not args.allow_app_db:
+        sys.exit(f"{DB['database']} is the app's own database (DB_NAME) and would be wiped. Back it up and pass "
+                 "--allow-app-db to use it anyway.")
     if not os.path.exists(args.dataset):
         sys.exit(f"dataset not found: {args.dataset} (use --dataset)")
 

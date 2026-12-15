@@ -3,7 +3,8 @@
     TEST_DB_NAME=wavelength_test python -m unittest discover tests -v
 
 WARNING: the tests first run load_data.py into TEST_DB_NAME, which DROPS AND RECREATES EVERY TABLE in it.
-Use a database that holds nothing you need. They refuse to run on the database in DB_NAME (.env / config).
+Use a database that holds nothing you need. They refuse to run on the database in DB_NAME (.env / config)
+unless TEST_ALLOW_APP_DB=1 is set too: only do that after backing it up, and restore the backup afterwards.
 Server, user and password come from .env / environment variables as usual (see README).
 
     TEST_DATASET=path/to/dataset.csv   the Kaggle CSV (default: data/dataset.csv)
@@ -37,8 +38,9 @@ def setUpModule():
     global _db_patch
     if not TEST_DB:
         raise unittest.SkipTest("set TEST_DB_NAME to a scratch database to run the database tests")
-    if TEST_DB == config.DB["database"]:
-        raise RuntimeError(f"TEST_DB_NAME is the app's own database ({TEST_DB}); the tests would wipe it")
+    if TEST_DB == config.DB["database"] and os.environ.get("TEST_ALLOW_APP_DB") != "1":
+        raise RuntimeError(f"TEST_DB_NAME is the app's own database ({TEST_DB}) and the tests would wipe it. "
+                           "Back it up, then set TEST_ALLOW_APP_DB=1 to use it anyway (see README, Tests).")
     try:
         db.connect(database=None).close()  # just the login, before spending time on the load
     except pymysql.err.OperationalError as e:
