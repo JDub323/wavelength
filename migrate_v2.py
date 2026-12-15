@@ -6,29 +6,12 @@ Safe to run more than once.
 Adds tracks.release_year, tracks.language, playlists.era_start/era_end and the
 playlist_languages table, then fills in every track's (inferred) language.
 """
-import getpass
-
-import pymysql
-
 import vibes
-from config import DB
-
-
-def connect():
-    params = dict(DB)
-    if not params["password"] and "read_default_file" not in params:
-        params["password"] = getpass.getpass(f"MySQL password for {params['user'] or 'your account'}: ")
-    return pymysql.connect(**params, charset="utf8mb4")
-
-
-def has_column(cur, table, column):
-    cur.execute("SELECT 1 FROM information_schema.columns "
-                "WHERE table_schema = DATABASE() AND table_name = %s AND column_name = %s", (table, column))
-    return cur.fetchone() is not None
+from db import connect, has_column
 
 
 def main():
-    conn = connect()
+    conn = connect(ask_password=True)
     with conn.cursor() as cur:
         if not has_column(cur, "tracks", "release_year"):
             cur.execute("ALTER TABLE tracks ADD COLUMN release_year SMALLINT, ADD INDEX idx_tracks_release_year (release_year)")

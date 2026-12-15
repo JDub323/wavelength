@@ -17,7 +17,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 import flow
 import spotify
 import vibes
-from config import DB
+from db import connect, release_year_update
 
 app = Flask(__name__)
 # random per start unless set, so logins reset when the app restarts
@@ -32,12 +32,22 @@ ARTISTS_OF = """(SELECT GROUP_CONCAT(a.name ORDER BY a.name SEPARATOR ', ')
 GENRES_OF = """(SELECT GROUP_CONCAT(gg.name ORDER BY gg.name SEPARATOR ', ')
                 FROM track_genres tg JOIN genres gg ON gg.genre_id = tg.genre_id
                 WHERE tg.track_id = t.track_id)"""
+# average sound of a set of tracks t: one AVG column per audio feature
+AVG_SOUND = ", ".join(f"AVG(t.{f}) AS {f}" for f in vibes.FEATURES)
+# ids of a user's accepted friends, whoever sent the request (params: user_id, user_id)
+FRIEND_IDS = """SELECT friend_id FROM friendships WHERE user_id = %s AND status = 'accepted'
+                UNION
+                SELECT user_id FROM friendships WHERE friend_id = %s AND status = 'accepted'"""
+# the playlist p is the user's own or shared with them (params: user_id, user_id)
+CAN_EDIT = "(p.owner_id = %s OR p.playlist_id IN (SELECT playlist_id FROM playlist_collaborators WHERE user_id = %s))"
+# a playlist's songs pt in their saved (smoothed) order; songs not ordered yet go last, newest first
+TRACK_ORDER = "pt.position IS NULL, pt.position, pt.added_at DESC"
 
 
 # ---------------------------------------------------------------- database helpers
 def get_db():
     if "db" not in g:
-        g.db = pymysql.connect(**DB, charset="utf8mb4", cursorclass=pymysql.cursors.DictCursor)
+        g.db = connect(cursorclass=pymysql.cursors.DictCursor)
     return g.db
 
 
@@ -74,6 +84,15 @@ def execute(sql, params=()):
     return new_id
 
 
+def insert_rows(table, columns, rows, ignore=False):
+    """INSERT several rows with one statement (nothing to do if there are none). rows: value tuples in `columns` order."""
+    rows = list(rows)
+    if rows:
+        marks = "(" + ", ".join(["%s"] * len(columns)) + ")"
+        execute(f"INSERT {'IGNORE ' if ignore else ''}INTO {table} ({', '.join(columns)}) VALUES "
+                + ", ".join([marks] * len(rows)), [value for row in rows for value in row])
+
+
 @app.after_request
 def carry_sql_across_redirect(response):
     # A POST usually redirects; stash its SQL so the next page can still display it.
@@ -102,23 +121,20 @@ def login_required(view):
 
 
 def my_playlists():
-    return query("""
+    return query(f"""
         SELECT p.playlist_id, p.name FROM playlists p
-        WHERE p.owner_id = %s
-           OR p.playlist_id IN (SELECT playlist_id FROM playlist_collaborators WHERE user_id = %s)
+        WHERE {CAN_EDIT}
         ORDER BY p.name""", (session["user_id"], session["user_id"]))
 
 
 def playlist_or_404(playlist_id):
     """Fetch a playlist the current user owns or collaborates on."""
-    pl = query("""
+    pl = query(f"""
         SELECT p.*, g.name AS genre, u.username AS owner
         FROM playlists p
         LEFT JOIN genres g ON g.genre_id = p.genre_id
         JOIN users u ON u.user_id = p.owner_id
-        WHERE p.playlist_id = %s
-          AND (p.owner_id = %s OR EXISTS (SELECT 1 FROM playlist_collaborators c
-                                          WHERE c.playlist_id = p.playlist_id AND c.user_id = %s))""",
+        WHERE p.playlist_id = %s AND {CAN_EDIT}""",
                (playlist_id, session["user_id"], session["user_id"]), one=True)
     if pl is None:
         abort(404)
@@ -185,37 +201,30 @@ def logout():
 @login_required
 def home():
     uid = session["user_id"]
-    playlists = query("""
+    playlists = query(f"""
         SELECT p.playlist_id, p.name, g.name AS genre, COUNT(pt.track_id) AS n_tracks,
                (p.owner_id <> %s) AS shared
         FROM playlists p
         LEFT JOIN genres g ON g.genre_id = p.genre_id
         LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.playlist_id
-        WHERE p.owner_id = %s
-           OR p.playlist_id IN (SELECT playlist_id FROM playlist_collaborators WHERE user_id = %s)
+        WHERE {CAN_EDIT}
         GROUP BY p.playlist_id
         ORDER BY p.created_at DESC""", (uid, uid, uid))
 
-    wrapped = profile_data(uid)  # preview of the profile page's Wrapped
+    wrapped = profile_data(uid, preview=True)  # preview of the profile page's Wrapped
 
     # minutes per (friend, genre); the top genre per friend is picked below
-    friend_rows = query("""
+    friend_rows = query(f"""
         SELECT u.user_id, u.username, u.display_name, g.name AS genre, SUM(lh.ms_played) AS ms
         FROM listening_history lh
         JOIN users u ON u.user_id = lh.user_id
         JOIN track_genres tg ON tg.track_id = lh.track_id
         JOIN genres g ON g.genre_id = tg.genre_id
-        WHERE lh.user_id IN (
-            SELECT friend_id FROM friendships WHERE user_id = %s AND status = 'accepted'
-            UNION
-            SELECT user_id FROM friendships WHERE friend_id = %s AND status = 'accepted')
+        WHERE lh.user_id IN ({FRIEND_IDS})
         GROUP BY u.user_id, g.genre_id""", (uid, uid))
-    friend_minutes = {r["user_id"]: r["minutes"] for r in query("""
+    friend_minutes = {r["user_id"]: r["minutes"] for r in query(f"""
         SELECT user_id, SUM(ms_played) DIV 60000 AS minutes FROM listening_history
-        WHERE user_id IN (
-            SELECT friend_id FROM friendships WHERE user_id = %s AND status = 'accepted'
-            UNION
-            SELECT user_id FROM friendships WHERE friend_id = %s AND status = 'accepted')
+        WHERE user_id IN ({FRIEND_IDS})
         GROUP BY user_id""", (uid, uid))}
     best = {}
     for r in friend_rows:
@@ -305,10 +314,8 @@ def apply_vibe(playlist_id, prompt, genre_id=None):
     for gid in required:
         weights[gid] = max(weights.get(gid, 0), 1.0)
     execute("DELETE FROM playlist_genres WHERE playlist_id = %s", (playlist_id,))
-    if weights:
-        execute("INSERT INTO playlist_genres (playlist_id, genre_id, weight, required) VALUES "
-                + ", ".join(["(%s, %s, %s, %s)"] * len(weights)),
-                [x for gid, w in weights.items() for x in (playlist_id, gid, w, gid in required)])
+    insert_rows("playlist_genres", ("playlist_id", "genre_id", "weight", "required"),
+                [(playlist_id, gid, w, gid in required) for gid, w in weights.items()])
     return match
 
 
@@ -346,10 +353,7 @@ def playlist_languages(playlist_id):
 def set_languages(playlist_id, languages):
     languages = [lang for lang in languages if lang in available_languages()]
     execute("DELETE FROM playlist_languages WHERE playlist_id = %s", (playlist_id,))
-    if languages:
-        execute("INSERT INTO playlist_languages (playlist_id, language) VALUES "
-                + ", ".join(["(%s, %s)"] * len(languages)),
-                [x for lang in languages for x in (playlist_id, lang)])
+    insert_rows("playlist_languages", ("playlist_id", "language"), [(playlist_id, lang) for lang in languages])
 
 
 def years_loaded():
@@ -394,10 +398,15 @@ def recommend(pl, limit=10, pool=None):
 
 
 def add_tracks(playlist_id, track_ids):
-    if track_ids:
-        execute("INSERT IGNORE INTO playlist_tracks (playlist_id, track_id, added_by) VALUES "
-                + ", ".join(["(%s, %s, %s)"] * len(track_ids)),
-                [x for tid in track_ids for x in (playlist_id, tid, session["user_id"])])
+    insert_rows("playlist_tracks", ("playlist_id", "track_id", "added_by"),
+                [(playlist_id, tid, session["user_id"]) for tid in track_ids], ignore=True)
+
+
+def ordered_track_ids(playlist_id):
+    """The playlist's song ids in playlist order (see TRACK_ORDER)."""
+    return [r["track_id"] for r in query(f"""
+        SELECT pt.track_id FROM playlist_tracks pt WHERE pt.playlist_id = %s
+        ORDER BY {TRACK_ORDER}""", (playlist_id,))]
 
 
 # ---------------------------------------------------------------- playlists: INSERT / UPDATE / DELETE
@@ -469,7 +478,7 @@ def playlist(playlist_id):
         LEFT JOIN albums al ON al.album_id = t.album_id
         LEFT JOIN users u ON u.user_id = pt.added_by
         WHERE pt.playlist_id = %s
-        ORDER BY pt.position IS NULL, pt.position, pt.added_at DESC""", (playlist_id,))
+        ORDER BY {TRACK_ORDER}""", (playlist_id,))
     # how smoothly each song follows the one before it (same cost the Smooth button minimises)
     cost = flow.cost_matrix(query(*flow.cost_sql(playlist_id))) if len(tracks) > 1 else {}
     for prev, t in zip([None] + tracks, tracks):
@@ -534,9 +543,7 @@ def fill_playlist(playlist_id):
 def smooth_playlist(playlist_id):
     """Reorder the playlist so each song flows into the next (key, tempo, energy, mood, loudness). See flow.py."""
     playlist_or_404(playlist_id)
-    current = [r["track_id"] for r in query("""
-        SELECT track_id FROM playlist_tracks WHERE playlist_id = %s
-        ORDER BY position IS NULL, position, added_at DESC""", (playlist_id,))]
+    current = ordered_track_ids(playlist_id)
     if len(current) < 3:
         flash("Add at least 3 songs before smoothing.", "smooth error")
         return redirect(url_for("playlist", playlist_id=playlist_id, _anchor="songs"))
@@ -838,8 +845,7 @@ def add_spotify_tracks(objs):
         if new:
             start = _next_id("artists", "artist_id")
             artist_ids.update({n: start + i for i, n in enumerate(new)})
-            execute("INSERT INTO artists (artist_id, name) VALUES " + ", ".join(["(%s, %s)"] * len(new)),
-                    [x for n in new for x in (artist_ids[n], n[:512])])
+            insert_rows("artists", ("artist_id", "name"), [(artist_ids[n], n[:512]) for n in new])
     # albums: reuse one with the same name and main artist, else add it
     album_ids, next_album = {}, None
     for t in objs:
@@ -854,22 +860,16 @@ def add_spotify_tracks(objs):
             execute("INSERT INTO albums (album_id, name, artist_id) VALUES (%s, %s, %s)", (next_album, album[:512], main))
             row, next_album = {"album_id": next_album}, next_album + 1
         album_ids[album, main] = row["album_id"]
-    def year(t):
-        y = ((t.get("album") or {}).get("release_date") or "")[:4]
-        return int(y) if y.isdigit() and 1900 <= int(y) <= 2100 else None
-
-    execute("INSERT IGNORE INTO tracks (track_id, name, album_id, popularity, duration_ms, explicit, release_year, "
-            "source) VALUES " + ", ".join(["(%s, %s, %s, %s, %s, %s, %s, 'spotify')"] * len(objs)),
-            [x for t in objs for x in (
-                t["id"], (t.get("name") or "?")[:512],
-                album_ids.get(((t.get("album") or {}).get("name"),
-                               artist_ids.get(((t.get("artists") or [{}])[0] or {}).get("name")))),
-                t.get("popularity"), t.get("duration_ms"), bool(t.get("explicit")), year(t))])
+    insert_rows("tracks", ("track_id", "name", "album_id", "popularity", "duration_ms", "explicit", "release_year",
+                           "source"),
+                [(t["id"], (t.get("name") or "?")[:512],
+                  album_ids.get(((t.get("album") or {}).get("name"),
+                                 artist_ids.get(((t.get("artists") or [{}])[0] or {}).get("name")))),
+                  t.get("popularity"), t.get("duration_ms"), bool(t.get("explicit")), spotify.release_year(t), "spotify")
+                 for t in objs], ignore=True)
     pairs = list(dict.fromkeys((t["id"], artist_ids[a["name"]]) for t in objs
                                for a in (t.get("artists") or []) if a.get("name") in artist_ids))
-    if pairs:
-        execute("INSERT IGNORE INTO track_artists (track_id, artist_id) VALUES " + ", ".join(["(%s, %s)"] * len(pairs)),
-                [x for pair in pairs for x in pair])
+    insert_rows("track_artists", ("track_id", "artist_id"), pairs, ignore=True)
 
 
 @app.route("/spotify/import/<spotify_id>", methods=["POST"])
@@ -904,14 +904,12 @@ def spotify_import(spotify_id):
                              VALUES (%s, %s, %s, %s, %s)""",
                           (session["user_id"], name, "Imported from Spotify",
                            "learned from the imported songs", spotify_id))
-    execute("INSERT INTO playlist_tracks (playlist_id, track_id, added_by, position) VALUES "
-            + ", ".join(["(%s, %s, %s, %s)"] * len(order)),
-            [x for i, tid in enumerate(order) for x in (playlist_id, tid, session["user_id"], i)])
+    insert_rows("playlist_tracks", ("playlist_id", "track_id", "added_by", "position"),
+                [(playlist_id, tid, session["user_id"], i) for i, tid in enumerate(order)])
     # the vibe: the average sound of the imported songs ...
-    cols = ", ".join(f"AVG(t.{f}) AS {f}" for f in vibes.FEATURES)
     sets = ", ".join(f"p.target_{f} = a.{f}" for f in vibes.FEATURES)
     execute(f"""UPDATE playlists p
-                JOIN (SELECT {cols} FROM playlist_tracks pt JOIN tracks t ON t.track_id = pt.track_id
+                JOIN (SELECT {AVG_SOUND} FROM playlist_tracks pt JOIN tracks t ON t.track_id = pt.track_id
                       WHERE pt.playlist_id = %s AND t.tempo > 0) a
                 SET {sets} WHERE p.playlist_id = %s""", (playlist_id, playlist_id))
     # ... and their genres, weighted by how many of those songs have each (30% of them = full weight)
@@ -944,9 +942,7 @@ def spotify_export(playlist_id):
     """Sync the playlist to the user's Spotify: same songs, same (smoothed) order. Songs that are on the
     Spotify playlist but not in Wavelength are kept, moved to the end, so nothing is deleted over there."""
     pl = playlist_or_404(playlist_id)
-    ids = [r["track_id"] for r in query("""
-        SELECT track_id FROM playlist_tracks WHERE playlist_id = %s
-        ORDER BY position IS NULL, position, added_at DESC""", (playlist_id,))]
+    ids = ordered_track_ids(playlist_id)
     if not ids:
         flash("The playlist is empty.", "error")
         return redirect(url_for("playlist", playlist_id=playlist_id))
@@ -1065,15 +1061,11 @@ def lookup_years():
                     found = None  # Spotify doesn't know this track: skip it
                 looked_up += 1
                 del todo[album]
-                y = (((found or {}).get("album") or {}).get("release_date") or "")[:4]
-                if not y.isdigit():
+                year = spotify.release_year(found)
+                if year is None:
                     continue
-                if isinstance(album, tuple):
-                    execute("UPDATE tracks SET release_year = %s WHERE track_id = %s", (int(y), tracks[0]))
-                else:
-                    execute("UPDATE tracks SET release_year = %s WHERE album_id = %s AND release_year IS NULL",
-                            (int(y), album))
-                years.update({t: int(y) for t in tracks})
+                execute(*release_year_update(year, None if isinstance(album, tuple) else album, tracks[0]))
+                years.update({t: year for t in tracks})
         except SpotifyNotLinked:
             linked = False
     return jsonify(years=years, remaining=len(todo), looked_up=looked_up, linked=linked, problem=problem)
@@ -1111,26 +1103,25 @@ def personality(energy_pct, mood_pct):
     return ("Sunny & Laid-back", "relaxed and cheerful") if mood_pct >= 50 else ("Moody & Mellow", "soft and reflective")
 
 
-def profile_data(uid):
-    """Everything on the profile page, from about ten aggregate queries over the user's songs and activity."""
-    mine = (uid, uid, uid)
-    d = {"counts": query("""
-        SELECT (SELECT COUNT(*) FROM swipes WHERE user_id = %s) AS swipes,
-               (SELECT COALESCE(SUM(liked), 0) FROM swipes WHERE user_id = %s) AS likes,
-               (SELECT COUNT(*) FROM playlists WHERE owner_id = %s) AS playlists,
-               (SELECT COUNT(*) FROM playlist_tracks WHERE added_by = %s) AS saved,
-               (SELECT COUNT(*) FROM listening_history WHERE user_id = %s) AS plays,
-               (SELECT COALESCE(SUM(ms_played), 0) DIV 60000 FROM listening_history WHERE user_id = %s) AS minutes,
-               (SELECT COUNT(*) FROM friendships WHERE status = 'accepted' AND (user_id = %s OR friend_id = %s))
-                   AS friends""", (uid,) * 8, one=True)}
+def average_sound(uid):
+    """(how many of the user's songs have audio data, their average sound {feature: value}, or None if none do).
+    Kept for the rest of the request: the profile page needs it for both the summary and the taste match."""
+    cache = g.setdefault("average_sound", {})
+    if uid not in cache:
+        row = query(f"""SELECT COUNT(*) AS n, {AVG_SOUND} FROM ({MY_SONGS}) m JOIN tracks t ON t.track_id = m.track_id
+                        WHERE t.tempo > 0""", (uid, uid, uid), one=True)
+        cache[uid] = (row["n"], {f: float(row[f]) for f in vibes.FEATURES} if row["n"] else None)
+    return cache[uid]
 
+
+def profile_data(uid, preview=False):
+    """Everything on the profile page, from about ten aggregate queries over the user's songs and activity.
+    preview: only what the home page's card shows (sound, vibe, top genres and artists), from four of them."""
+    mine = (uid, uid, uid)
+    d = {}
     # your sound: the average of your songs, and where that sits in the catalog (percentile per feature)
-    cols = ", ".join(f"AVG(t.{f}) AS {f}" for f in vibes.FEATURES)
-    sound = query(f"""SELECT COUNT(*) AS n, {cols} FROM ({MY_SONGS}) m JOIN tracks t ON t.track_id = m.track_id
-                      WHERE t.tempo > 0""", mine, one=True)
-    d["n_songs"] = sound["n"]
-    if sound["n"]:
-        avg = {f: float(sound[f]) for f in vibes.FEATURES}
+    d["n_songs"], avg = average_sound(uid)
+    if avg:
         below = ", ".join(f"AVG({f} < %s) AS {f}" for f in vibes.FEATURES)
         pct = query(f"SELECT {below} FROM tracks WHERE tempo > 0", [avg[f] for f in vibes.FEATURES], one=True)
         pct = {f: round(100 * float(pct[f])) for f in vibes.FEATURES}
@@ -1154,13 +1145,25 @@ def profile_data(uid):
         SELECT g.name, COUNT(*) AS n FROM ({MY_SONGS}) m
         JOIN track_genres tg ON tg.track_id = m.track_id JOIN genres g ON g.genre_id = tg.genre_id
         GROUP BY g.genre_id ORDER BY n DESC, g.name LIMIT 5""", mine)
-    d["genre_count"] = query(f"""
-        SELECT COUNT(DISTINCT tg.genre_id) AS n, (SELECT COUNT(*) FROM genres) AS total
-        FROM ({MY_SONGS}) m JOIN track_genres tg ON tg.track_id = m.track_id""", mine, one=True)
     d["top_artists"] = query(f"""
         SELECT a.name, COUNT(*) AS n FROM ({MY_SONGS}) m
         JOIN track_artists ta ON ta.track_id = m.track_id JOIN artists a ON a.artist_id = ta.artist_id
         GROUP BY a.artist_id ORDER BY n DESC, a.name LIMIT 5""", mine)
+    if preview:
+        return d
+
+    d["counts"] = query("""
+        SELECT (SELECT COUNT(*) FROM swipes WHERE user_id = %s) AS swipes,
+               (SELECT COALESCE(SUM(liked), 0) FROM swipes WHERE user_id = %s) AS likes,
+               (SELECT COUNT(*) FROM playlists WHERE owner_id = %s) AS playlists,
+               (SELECT COUNT(*) FROM playlist_tracks WHERE added_by = %s) AS saved,
+               (SELECT COUNT(*) FROM listening_history WHERE user_id = %s) AS plays,
+               (SELECT COALESCE(SUM(ms_played), 0) DIV 60000 FROM listening_history WHERE user_id = %s) AS minutes,
+               (SELECT COUNT(*) FROM friendships WHERE status = 'accepted' AND (user_id = %s OR friend_id = %s))
+                   AS friends""", (uid,) * 8, one=True)
+    d["genre_count"] = query(f"""
+        SELECT COUNT(DISTINCT tg.genre_id) AS n, (SELECT COUNT(*) FROM genres) AS total
+        FROM ({MY_SONGS}) m JOIN track_genres tg ON tg.track_id = m.track_id""", mine, one=True)
     d["decade"] = query(f"""
         SELECT FLOOR(t.release_year / 10) * 10 AS decade, COUNT(*) AS n FROM ({MY_SONGS}) m
         JOIN tracks t ON t.track_id = m.track_id WHERE t.release_year IS NOT NULL
@@ -1213,27 +1216,20 @@ def profile(username):
 
 # ---------------------------------------------------------------- shared playlists: collaborators + blends
 def friends_of(uid):
-    return query("""
+    return query(f"""
         SELECT u.user_id, u.username, u.display_name FROM users u
-        WHERE u.user_id IN (
-            SELECT friend_id FROM friendships WHERE user_id = %s AND status = 'accepted'
-            UNION
-            SELECT user_id FROM friendships WHERE friend_id = %s AND status = 'accepted')
+        WHERE u.user_id IN ({FRIEND_IDS})
         ORDER BY u.username""", (uid, uid))
 
 
 def taste_of(uid):
     """A user's taste from their songs (see MY_SONGS): average sound and the share of songs in each genre."""
     mine = (uid, uid, uid)
-    cols = ", ".join(f"AVG(t.{f}) AS {f}" for f in vibes.FEATURES)
-    row = query(f"""SELECT COUNT(*) AS n, {cols} FROM ({MY_SONGS}) m JOIN tracks t ON t.track_id = m.track_id
-                    WHERE t.tempo > 0""", mine, one=True)
     shares = {r["genre_id"]: (r["name"], float(r["share"])) for r in query(f"""
         SELECT tg.genre_id, g.name, COUNT(*) / (SELECT COUNT(*) FROM ({MY_SONGS}) x) AS share
         FROM ({MY_SONGS}) m JOIN track_genres tg ON tg.track_id = m.track_id JOIN genres g ON g.genre_id = tg.genre_id
         GROUP BY tg.genre_id, g.name""", mine * 2)}
-    sound = {f: float(row[f]) for f in vibes.FEATURES} if row["n"] else None
-    return {"sound": sound, "genres": shares}
+    return {"sound": average_sound(uid)[1], "genres": shares}
 
 
 def taste_match(a, b):
@@ -1271,10 +1267,8 @@ def start_blend(playlist_id, friend, use_target=True):
     sounds = [t["sound"] for t in (a, b) if t["sound"]]
     if use_target and sounds:
         set_target(playlist_id, {f: sum(snd[f] for snd in sounds) / len(sounds) for f in vibes.FEATURES})
-        if weights:
-            execute("INSERT INTO playlist_genres (playlist_id, genre_id, weight) VALUES "
-                    + ", ".join(["(%s, %s, %s)"] * len(weights)),
-                    [x for g, w in weights.items() for x in (playlist_id, g, w)])
+        insert_rows("playlist_genres", ("playlist_id", "genre_id", "weight"),
+                    [(playlist_id, gid, w) for gid, w in weights.items()])
     about = f"Blend of @{session['username']} + @{friend['username']}"
     if match is not None:
         about += f" · {match}% taste match"
@@ -1361,8 +1355,7 @@ def search():
             FROM playlists p
             JOIN playlist_tracks pt ON pt.playlist_id = p.playlist_id
             JOIN tracks t ON t.track_id = pt.track_id
-            WHERE (p.owner_id = %s OR p.playlist_id IN
-                     (SELECT playlist_id FROM playlist_collaborators WHERE user_id = %s))
+            WHERE {CAN_EDIT}
               AND (p.name LIKE %s OR t.name LIKE %s OR EXISTS (
                       SELECT 1 FROM track_artists ta2 JOIN artists a2 ON a2.artist_id = ta2.artist_id
                       WHERE ta2.track_id = t.track_id AND a2.name LIKE %s))

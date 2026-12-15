@@ -6,11 +6,11 @@ Adds playlist_genres.required (genres a playlist is limited to) and playlist_tra
 (the order Smooth transitions saves), then marks the genres existing playlists already named.
 """
 import vibes
-from migrate_v2 import connect, has_column
+from db import connect, has_column
 
 
 def main():
-    conn = connect()
+    conn = connect(ask_password=True)
     with conn.cursor() as cur:
         if not has_column(cur, "playlist_genres", "required"):
             cur.execute("ALTER TABLE playlist_genres ADD COLUMN required BOOLEAN NOT NULL DEFAULT FALSE")

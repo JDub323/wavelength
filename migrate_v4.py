@@ -4,11 +4,11 @@
 
 Adds spotify_accounts, playlist_exports and playlists.spotify_source_id.
 """
-from migrate_v2 import connect, has_column
+from db import connect, has_column
 
 
 def main():
-    conn = connect()
+    conn = connect(ask_password=True)
     with conn.cursor() as cur:
         cur.execute("""CREATE TABLE IF NOT EXISTS spotify_accounts (
                            user_id            INT PRIMARY KEY,

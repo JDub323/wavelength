@@ -18,43 +18,21 @@ for one track per album - most popular albums first - and copies the year to the
 Stop it any time (Ctrl+C, or kill) and run it again later: it only asks about albums that still have no year.
 """
 import argparse
-import base64
 import getpass
-import json
 import os
 import sys
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 
-import pymysql
-
-import spotify as wl_spotify  # the app's Spotify module: refreshes linked-account tokens
-from config import DB
-
-API = "https://api.spotify.com/v1/tracks/"
-TOKEN_URL = "https://accounts.spotify.com/api/token"
-
-
-def connect():
-    params = dict(DB)
-    if not params["password"] and "read_default_file" not in params:
-        params["password"] = getpass.getpass(f"MySQL password for {params['user'] or 'your account'}: ")
-    return pymysql.connect(**params, charset="utf8mb4")
+import spotify as wl_spotify  # the app's Spotify module: tokens and Web API calls
+from db import connect, release_year_update
 
 
 def app_token(client_id, client_secret):
     """Token source for the app's own client ID + secret (client-credentials flow)."""
-    auth = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
-
     def get():
-        req = urllib.request.Request(TOKEN_URL, data=b"grant_type=client_credentials",
-                                     headers={"Authorization": f"Basic {auth}",
-                                              "Content-Type": "application/x-www-form-urlencoded"})
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            body = json.load(resp)
-        return body["access_token"], time.time() + body["expires_in"] - 60
+        tokens = wl_spotify.client_credentials(client_id, client_secret)
+        return tokens["access_token"], tokens["expires_at"]
     return get
 
 
@@ -104,32 +82,26 @@ class Spotify:
         for attempt in range(5):
             if time.time() > self.expires:
                 self._refresh()
-            req = urllib.request.Request(API + urllib.parse.quote(track_id),
-                                         headers={"Authorization": f"Bearer {self.token}"})
             try:
-                with urllib.request.urlopen(req, timeout=20) as resp:
-                    date = json.load(resp)["album"].get("release_date") or ""
-                year = int(date[:4]) if date[:4].isdigit() else 0
-                return year if 1900 <= year <= 2100 else None
-            except urllib.error.HTTPError as e:
-                if e.code == 401:
+                return wl_spotify.release_year(
+                    wl_spotify.call(self.token, "GET", "/tracks/" + urllib.parse.quote(track_id)))
+            except wl_spotify.SpotifyError as e:
+                if e.status == 401:
                     self.expires = 0  # token expired early: get a new one
-                elif e.code == 429:
-                    wait = int(e.headers.get("Retry-After", "30"))
+                elif e.status == 429:
+                    wait = e.retry_after or 30
                     if wait > self.MAX_WAIT:
                         raise SystemExit(f"\nSpotify rate limit: asked to wait {wait // 60} minutes. "
                                          "Progress is saved - run this again later to continue.")
                     print(f"  rate limited, waiting {wait}s ({time.strftime('%H:%M')}) ...", flush=True)
                     time.sleep(wait + 1)
-                elif e.code == 403:
+                elif e.status == 403:
                     raise SystemExit("\nSpotify said 403 Forbidden: the account isn't allowed to use this app "
                                      "(add it under User Management in the Spotify dashboard). Progress is saved.")
-                elif e.code in (400, 404):
+                elif e.status in (400, 404):
                     return None
-                else:
+                else:  # server trouble, or Spotify unreachable (status 0): back off and try again
                     time.sleep(2 ** attempt)
-            except (urllib.error.URLError, TimeoutError):
-                time.sleep(2 ** attempt)
         return None
 
 
@@ -142,7 +114,7 @@ def main():
     ap.add_argument("--rate", type=float, default=4.0, help="max requests per second (default 4)")
     args = ap.parse_args()
 
-    conn = connect()
+    conn = connect(ask_password=True)
     if args.user:
         spotify = Spotify(user_token(conn, args.user.lstrip("@")))
     else:
@@ -151,8 +123,8 @@ def main():
         spotify = Spotify(app_token(client_id, client_secret))
     try:
         spotify._refresh()
-    except urllib.error.HTTPError as e:
-        sys.exit(f"Spotify rejected the client ID/secret (HTTP {e.code}).")
+    except wl_spotify.SpotifyError as e:
+        sys.exit(f"Spotify rejected the client ID/secret (HTTP {e.status}).")
 
     with conn.cursor() as cur:
         # one track per album still missing a year, most popular albums first; tracks with no album go alone
@@ -180,11 +152,7 @@ def main():
                 year = spotify.release_year(track_id)
                 if year:
                     found += 1
-                    if album_id is None:
-                        cur.execute("UPDATE tracks SET release_year = %s WHERE track_id = %s", (year, track_id))
-                    else:
-                        cur.execute("UPDATE tracks SET release_year = %s WHERE album_id = %s AND release_year IS NULL",
-                                    (year, album_id))
+                    cur.execute(*release_year_update(year, album_id, track_id))
                 if n % 50 == 0:
                     conn.commit()
                 if n % 250 == 0 or n == len(todo):

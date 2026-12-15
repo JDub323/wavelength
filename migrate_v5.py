@@ -5,11 +5,11 @@
 Adds tracks.source ('dataset' or 'spotify'). Imported songs that aren't in the dataset are added to tracks
 with source = 'spotify' and no audio features, so they can be in playlists without affecting the vibe.
 """
-from migrate_v2 import connect, has_column
+from db import connect, has_column
 
 
 def main():
-    conn = connect()
+    conn = connect(ask_password=True)
     with conn.cursor() as cur:
         if not has_column(cur, "tracks", "source"):
             print("adding tracks.source (can take a minute on the full catalog) ...")

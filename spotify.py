@@ -31,9 +31,10 @@ SCOPES = " ".join([
 
 
 class SpotifyError(Exception):
-    def __init__(self, status, message, reason=None):
+    def __init__(self, status, message, reason=None, retry_after=None):
         super().__init__(message)
-        self.status, self.reason = status, reason
+        # retry_after: seconds Spotify asked us to wait (429 rate limits), if it said
+        self.status, self.reason, self.retry_after = status, reason, retry_after
 
 
 def configured():
@@ -53,10 +54,15 @@ def new_login():
     return state, verifier, url
 
 
-def _token_request(fields):
-    data = urllib.parse.urlencode({**fields, "client_id": SPOTIFY["client_id"]}).encode()
-    req = urllib.request.Request(TOKEN_URL, data=data,
-                                 headers={"Content-Type": "application/x-www-form-urlencoded"})
+def _token_request(fields, secret=None):
+    """POST to the token endpoint. With `secret` = (client_id, client_secret) the app authenticates with them
+    (client-credentials flow); otherwise it sends the configured Client ID (PKCE flows)."""
+    headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    if secret:
+        headers["Authorization"] = "Basic " + base64.b64encode(":".join(secret).encode()).decode()
+    else:
+        fields = {**fields, "client_id": SPOTIFY["client_id"]}
+    req = urllib.request.Request(TOKEN_URL, data=urllib.parse.urlencode(fields).encode(), headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             body = json.load(resp)
@@ -79,6 +85,11 @@ def refresh(refresh_token):
     body = _token_request({"grant_type": "refresh_token", "refresh_token": refresh_token})
     body.setdefault("refresh_token", refresh_token)
     return body
+
+
+def client_credentials(client_id, client_secret):
+    """An app-only token (no user) from a Client ID + secret: {access_token, expires_at}."""
+    return _token_request({"grant_type": "client_credentials"}, secret=(client_id, client_secret))
 
 
 # ---------------------------------------------------------------- Web API
@@ -119,7 +130,7 @@ def call(token, method, path, params=None, body=None):
             if e.code == 429 and detail.get("reason") != "QUOTA_EXCEEDED" and wait <= 5 and attempt < 2:
                 time.sleep(wait or 1)  # brief rate limit: wait and retry
                 continue
-            raise SpotifyError(e.code, detail.get("message") or str(e), detail.get("reason"))
+            raise SpotifyError(e.code, detail.get("message") or str(e), detail.get("reason"), retry_after=wait or None)
         except (urllib.error.URLError, TimeoutError) as e:
             if attempt == 2:
                 raise SpotifyError(0, f"Couldn't reach Spotify ({e})")
@@ -144,6 +155,12 @@ def track_of(entry):
     if not obj or obj.get("type", "track") != "track" or obj.get("is_local") or not obj.get("id"):
         return None
     return obj
+
+
+def release_year(track):
+    """Release year of a track object's album, or None when Spotify has no usable date."""
+    year = (((track or {}).get("album") or {}).get("release_date") or "")[:4]
+    return int(year) if year.isdigit() and 1900 <= int(year) <= 2100 else None
 
 
 def playlist_total(pl):

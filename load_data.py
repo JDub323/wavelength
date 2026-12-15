@@ -18,11 +18,11 @@ import time
 from bisect import bisect_right
 from datetime import datetime, timedelta
 
-import pymysql
 from werkzeug.security import generate_password_hash
 
 import vibes
 from config import DB
+from db import connect
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CSV = os.path.join(HERE, "data", "dataset.csv")
@@ -53,23 +53,6 @@ def f(v):
 def i(v):
     x = f(v)
     return int(x) if x is not None else None
-
-
-def connect():
-    """Connect to the server, creating the database if it doesn't exist (and we're allowed to)."""
-    params = {k: v for k, v in DB.items() if k != "database"}
-    conn = pymysql.connect(**params, charset="utf8mb4", autocommit=False)
-    with conn.cursor() as cur:
-        try:
-            cur.execute(f"CREATE DATABASE IF NOT EXISTS `{DB['database']}` CHARACTER SET utf8mb4")
-        except pymysql.err.OperationalError:
-            pass  # no CREATE privilege (e.g. a shared course server) - the database must already exist
-    try:
-        conn.select_db(DB["database"])
-    except pymysql.err.OperationalError as e:
-        sys.exit(f"Can't use database '{DB['database']}': {e.args[1]}\n"
-                 "Run  mysql -u <user> -p -e \"SHOW DATABASES;\"  and put one you can access in config.py.")
-    return conn
 
 
 def run_schema(conn):
@@ -262,7 +245,7 @@ def main():
                  "https://www.kaggle.com/datasets/maharshipandya/-spotify-tracks-dataset and unzip dataset.csv there.")
 
     start = time.time()
-    conn = connect()
+    conn = connect(create_database=True)
     run_schema(conn)
     n = load_catalog(conn, args.csv)
     print(f"Imported {n:,} unique tracks from {args.csv}")
