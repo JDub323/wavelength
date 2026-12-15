@@ -38,7 +38,7 @@ def connect(ask_password=False, create_database=False, **options):
 
 
 def has_column(cur, table, column):
-    """True if `table` in the current database has `column` (the migrate_v*.py upgrades check before adding)."""
+    """True if `table` in the current database has `column` (the migrations/ upgrades check before adding)."""
     cur.execute("SELECT 1 FROM information_schema.columns "
                 "WHERE table_schema = DATABASE() AND table_name = %s AND column_name = %s", (table, column))
     return cur.fetchone() is not None

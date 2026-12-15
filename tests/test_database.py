@@ -12,6 +12,7 @@ Server, user and password come from .env / environment variables as usual (see R
 
 Spotify is faked (tests/fake_spotify.py), so no Spotify account or network access is needed.
 """
+import glob
 import io
 import os
 import re
@@ -137,9 +138,14 @@ class DatabaseTests(unittest.TestCase):
             conn.close()
 
     def test_migrations_can_run_again(self):
-        import migrate_v2, migrate_v3, migrate_v4, migrate_v5
+        import importlib.util
+        scripts = sorted(glob.glob(os.path.join(ROOT, "migrations", "*.py")))
+        self.assertEqual(len(scripts), 4, scripts)
         with no_password_prompt(), redirect_stdout(io.StringIO()) as out:
-            for migration in (migrate_v2, migrate_v3, migrate_v4, migrate_v5):
+            for path in scripts:  # 002_... to 005_...: names that start with a digit can't be imported by name
+                spec = importlib.util.spec_from_file_location(os.path.basename(path)[:-3], path)
+                migration = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(migration)
                 migration.main()
         self.assertEqual(out.getvalue().splitlines().count("done"), 4)
         self.assertTrue(sql("SELECT COUNT(*) FROM tracks WHERE language IS NOT NULL")[0][0] > 0)
