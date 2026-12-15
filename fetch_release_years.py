@@ -3,7 +3,7 @@
 Every album in the database, using a Wavelength user's linked Spotify account (no client secret needed),
 in the background so it keeps going after you log out:
 
-    nohup python3 -u fetch_release_years.py --user jdording > years.log 2>&1 &
+    nohup python3 -u fetch_release_years.py --user YOUR_WAVELENGTH_USERNAME > years.log 2>&1 &
     tail -f years.log          # watch progress (Ctrl+C stops watching, not the script)
 
 Or with the app's client ID and secret instead of a linked account:

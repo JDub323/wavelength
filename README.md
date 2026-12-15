@@ -1,4 +1,4 @@
-# Song Tinder — Stage 3 demo
+# Wavelength
 
 Flask + MySQL web app. The music catalog is the Kaggle
 [Spotify Tracks Dataset](https://www.kaggle.com/datasets/maharshipandya/-spotify-tracks-dataset)
@@ -29,22 +29,31 @@ Every synthetic user's password is `password123`; the loader prints a few userna
 
 ## Running on the course server (db8.cse.nd.edu)
 
-From your laptop (on campus or the ND VPN), copy the project up, then log in:
+On db8 (on campus or the ND VPN: `ssh NETID@db8.cse.nd.edu`), clone the repository into the course web folder,
+where the Spotify redirect URI below expects it:
 
 ```
-scp -r "C:\Users\jjdor\OneDrive - nd.edu\Desktop\Databses Project" NETID@db8.cse.nd.edu:~/songtinder
-ssh NETID@db8.cse.nd.edu
-```
-
-On db8:
-
-```
-cd ~/songtinder
+cd /var/www/html/cse30246/wavelength
+git clone git@github.com:JDub323/wavelength.git Databases_Project
+cd Databases_Project
 python3 -m pip install --user -r requirements.txt
 nano .env                            # DB_HOST/DB_USER/DB_PASSWORD/DB_NAME from the professor
-python3 load_data.py                 # reads data/dataset.csv
+```
+
+The dataset isn't in git (`data/` is ignored); copy it up from your laptop:
+
+```
+scp data/dataset.csv NETID@db8.cse.nd.edu:/var/www/html/cse30246/wavelength/Databases_Project/data/
+```
+
+Then, back on db8:
+
+```
+python3 load_data.py                 # reads data/dataset.csv (first time only: it replaces all data)
 HOST=0.0.0.0 PORT=YOURPORT nohup python3 app.py > app.log 2>&1 &
 ```
+
+To update later: `git pull`, run any new script in `migrations/` (see "Upgrading the db8 database"), restart the app.
 
 Then browse to `http://db8.cse.nd.edu:YOURPORT`. Use the port the course assigned you (ports are shared
 with other students). Stop it later with `pkill -f "python3 app.py"`.
@@ -201,7 +210,7 @@ they expire. Code: [spotify.py](spotify.py) (API calls) and the Spotify section 
    `SPOTIFY_CLIENT_ID=...`. The Client ID isn't secret.
 3. **User Management** (app settings): add the Spotify name and email of everyone who will link an account.
    Apps in Spotify's Personal tier allow the owner plus **5 users**, and anyone not on the list gets an error.
-4. Run `python3 migrate_v4.py` on db8 and restart the app.
+4. Run `python3 migrations/004_spotify_accounts.py` on db8 and restart the app.
 
 For testing on a laptop, add a second redirect URI `http://127.0.0.1:5043/spotify/callback` and start the app with
 `SPOTIFY_REDIRECT_URI=http://127.0.0.1:5043/spotify/callback`, then open http://127.0.0.1:5043 (not `localhost`).
@@ -219,7 +228,7 @@ Web API and stores them in `tracks.release_year`.
 Run it once on db8 from the project folder, using any Wavelength account that has linked Spotify (no client secret
 needed). It runs in the background, so you can log out:
 ```
-nohup python3 -u fetch_release_years.py --user jdording > years.log 2>&1 &
+nohup python3 -u fetch_release_years.py --user YOUR_WAVELENGTH_USERNAME > years.log 2>&1 &
 tail -f years.log
 ```
 It asks Spotify about one track per album (new Spotify apps can only look up one track at a time) and copies the
@@ -231,15 +240,17 @@ Remastered albums carry the reissue year, not the original one.
 
 ### Upgrading the db8 database
 
-Keeps existing accounts and playlists. Run once each from the project folder (each asks for the MySQL password):
+For a database loaded by an older version: keeps existing accounts and playlists. Run each one your database
+hasn't had yet, in order, from the project folder (the scripts use the login in `.env`). A database loaded by the
+current `load_data.py` already has all of them. The Python ones are safe to run twice; `001_vibes.sql` is not.
 
 ```
 python3 -m pip install --user -r requirements.txt
-mysql -u ikeating -p ikeating < migrate_vibes.sql      # vibe columns (skip if already done)
-DB_USER=ikeating python3 migrate_v2.py                  # era, release year, language columns + languages
-DB_USER=ikeating python3 migrate_v3.py                  # required genres + saved playlist order (smooth transitions)
-DB_USER=ikeating python3 migrate_v4.py                  # Spotify account linking
-DB_USER=ikeating python3 migrate_v5.py                  # tracks.source (imported songs not in the dataset)
+mysql -u USER -p DB_NAME < migrations/001_vibes.sql     # vibe columns
+python3 migrations/002_eras_languages.py                # era, release year, language columns + languages
+python3 migrations/003_smooth_transitions.py            # required genres + saved playlist order (smooth transitions)
+python3 migrations/004_spotify_accounts.py              # Spotify account linking
+python3 migrations/005_spotify_source.py                # tracks.source (imported songs not in the dataset)
 ```
 
 ## Tests
@@ -317,7 +328,7 @@ Start the app with `SHOW_SQL=1` so each page shows the SQL it ran at the bottom.
 8. **Spotify** — on the Spotify page, link an account (must be on the app's user list), import a playlist and show
    the "N of M songs matched" message. Then *Save to Spotify* a smoothed playlist and *Open in Spotify*.
 9. **Update / delete** — rename the playlist or change its vibe, remove a song, delete the playlist.
-10. Log in as a seeded user to show **Your Vibe** (with listening stats) and the **friends feed**.
+10. Log in as a seeded user to show **Your Vibe** (with listening stats) on the home page and their profile.
 
 All queries are parameterized (`%s` placeholders), so input like `' OR 1=1 --` is harmless.
 
