@@ -471,7 +471,7 @@ def rank_sql(target, genre_weights, stats, user_id, playlist_id, limit, era=None
               UNION
               SELECT t3.name FROM swipes s JOIN tracks t3 ON t3.track_id = s.track_id
               WHERE s.user_id = %s AND s.playlist_id = %s)
-        ORDER BY score
+        ORDER BY score, t.track_id
         LIMIT %s"""
     params += [playlist_id, user_id, playlist_id, limit]
     return sql, params

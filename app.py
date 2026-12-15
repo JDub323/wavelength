@@ -41,7 +41,8 @@ FRIEND_IDS = """SELECT friend_id FROM friendships WHERE user_id = %s AND status 
 # the playlist p is the user's own or shared with them (params: user_id, user_id)
 CAN_EDIT = "(p.owner_id = %s OR p.playlist_id IN (SELECT playlist_id FROM playlist_collaborators WHERE user_id = %s))"
 # a playlist's songs pt in their saved (smoothed) order; songs not ordered yet go last, newest first
-TRACK_ORDER = "pt.position IS NULL, pt.position, pt.added_at DESC"
+# (songs added in the same second, e.g. by Fill, by track id, so the order never changes between page loads)
+TRACK_ORDER = "pt.position IS NULL, pt.position, pt.added_at DESC, pt.track_id"
 
 
 # ---------------------------------------------------------------- database helpers
@@ -124,7 +125,7 @@ def my_playlists():
     return query(f"""
         SELECT p.playlist_id, p.name FROM playlists p
         WHERE {CAN_EDIT}
-        ORDER BY p.name""", (session["user_id"], session["user_id"]))
+        ORDER BY p.name, p.playlist_id""", (session["user_id"], session["user_id"]))
 
 
 def playlist_or_404(playlist_id):
@@ -209,7 +210,7 @@ def home():
         LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.playlist_id
         WHERE {CAN_EDIT}
         GROUP BY p.playlist_id
-        ORDER BY p.created_at DESC""", (uid, uid, uid))
+        ORDER BY p.created_at DESC, p.playlist_id DESC""", (uid, uid, uid))
 
     wrapped = profile_data(uid, preview=True)  # preview of the profile page's Wrapped
 
@@ -320,7 +321,7 @@ def available_languages():
     global _languages
     if _languages is None:
         _languages = [r["language"] for r in query(
-            "SELECT language, COUNT(*) AS n FROM tracks WHERE language IS NOT NULL GROUP BY language ORDER BY n DESC")]
+            "SELECT language, COUNT(*) AS n FROM tracks WHERE language IS NOT NULL GROUP BY language ORDER BY n DESC, language")]
     return _languages
 
 
@@ -364,7 +365,7 @@ def recommend(pl, limit=10, pool=None):
         FROM ({rank}) AS r
         JOIN tracks t ON t.track_id = r.track_id
         LEFT JOIN albums al ON al.album_id = t.album_id
-        ORDER BY {'RAND() LIMIT 1' if pool else 'r.score'}""", params)
+        ORDER BY {'RAND() LIMIT 1' if pool else 'r.score, t.track_id'}""", params)
     if pool:
         return rows[0] if rows else None
     seen, picks = set(), []  # the dataset has the same song under several IDs; show each once
@@ -471,7 +472,7 @@ def playlist(playlist_id):
     top_genres = query("""
         SELECT g.name, pg.weight, pg.required FROM playlist_genres pg JOIN genres g ON g.genre_id = pg.genre_id
         WHERE pg.playlist_id = %s AND (pg.weight > 0 OR pg.required)
-        ORDER BY pg.required DESC, pg.weight DESC LIMIT 6""", (playlist_id,))
+        ORDER BY pg.required DESC, pg.weight DESC, g.name LIMIT 6""", (playlist_id,))
     genres = query("SELECT genre_id, name FROM genres ORDER BY name")
     return render_template("playlist.html", pl=pl, tracks=tracks, collaborators=collaborators, invitable=invitable,
                            genres=genres,
@@ -786,7 +787,7 @@ def match_catalog(songs):
                 WHERE a.name = x.artist AND t.tempo > 0
                   AND (t.name = x.name OR t.name = x.base_name
                        OR t.name LIKE x.like_dash OR t.name LIKE x.like_paren)
-                ORDER BY t.name = x.name DESC, t.popularity DESC
+                ORDER BY t.name = x.name DESC, t.popularity DESC, t.track_id
                 LIMIT 1) AS title_id,
                e.track_id AS known_id
         FROM tmp_import x
@@ -1146,14 +1147,14 @@ def profile_data(uid, preview=False):
     d["decade"] = query(f"""
         SELECT FLOOR(t.release_year / 10) * 10 AS decade, COUNT(*) AS n FROM ({MY_SONGS}) m
         JOIN tracks t ON t.track_id = m.track_id WHERE t.release_year IS NOT NULL
-        GROUP BY decade ORDER BY n DESC LIMIT 1""", mine, one=True)
+        GROUP BY decade ORDER BY n DESC, decade DESC LIMIT 1""", mine, one=True)
 
     d["top_song"] = query(f"""
         SELECT t.name, {ARTISTS_OF} AS artists, COUNT(*) AS plays, SUM(lh.ms_played) DIV 60000 AS minutes
         FROM listening_history lh JOIN tracks t ON t.track_id = lh.track_id
-        WHERE lh.user_id = %s GROUP BY t.track_id ORDER BY minutes DESC, plays DESC LIMIT 1""", (uid,), one=True)
+        WHERE lh.user_id = %s GROUP BY t.track_id ORDER BY minutes DESC, plays DESC, t.track_id LIMIT 1""", (uid,), one=True)
     hour = query("""SELECT HOUR(played_at) AS h, COUNT(*) AS n FROM listening_history WHERE user_id = %s
-                    GROUP BY h ORDER BY n DESC LIMIT 1""", (uid,), one=True)
+                    GROUP BY h ORDER BY n DESC, h LIMIT 1""", (uid,), one=True)
     d["listener"] = time_of_day(hour["h"]) if hour else None
     d["latest_like"] = query(f"""
         SELECT t.name, {ARTISTS_OF} AS artists FROM swipes s JOIN tracks t ON t.track_id = s.track_id
@@ -1162,7 +1163,7 @@ def profile_data(uid, preview=False):
         SELECT g.name, SUM(NOT s.liked) AS skips, COUNT(*) AS n FROM swipes s
         JOIN track_genres tg ON tg.track_id = s.track_id JOIN genres g ON g.genre_id = tg.genre_id
         WHERE s.user_id = %s GROUP BY g.genre_id HAVING COUNT(*) >= 3 AND SUM(NOT s.liked) > 0
-        ORDER BY SUM(NOT s.liked) / COUNT(*) DESC, skips DESC LIMIT 1""", (uid,), one=True)
+        ORDER BY SUM(NOT s.liked) / COUNT(*) DESC, skips DESC, g.name LIMIT 1""", (uid,), one=True)
     c = d["counts"]
     if c["swipes"]:
         rate = round(100 * int(c["likes"]) / int(c["swipes"]))
@@ -1317,7 +1318,7 @@ def search():
               AND (%s = '' OR t.track_id IN (
                       SELECT tg2.track_id FROM track_genres tg2
                       JOIN genres g2 ON g2.genre_id = tg2.genre_id WHERE g2.name = %s))
-            ORDER BY t.popularity DESC LIMIT 50""", (like, like, genre, genre))
+            ORDER BY t.popularity DESC, t.track_id LIMIT 50""", (like, like, genre, genre))
     elif kind == "users" and q:
         results = query("""
             SELECT u.user_id, u.username, u.display_name, u.created_at,
@@ -1338,7 +1339,7 @@ def search():
               AND (p.name LIKE %s OR t.name LIKE %s OR EXISTS (
                       SELECT 1 FROM track_artists ta2 JOIN artists a2 ON a2.artist_id = ta2.artist_id
                       WHERE ta2.track_id = t.track_id AND a2.name LIKE %s))
-            ORDER BY p.name, t.name LIMIT 100""", (uid, uid, like, like, like))
+            ORDER BY p.name, p.playlist_id, t.name, t.track_id LIMIT 100""", (uid, uid, like, like, like))
 
     genres = query("SELECT name FROM genres ORDER BY name")
     return render_template("search.html", kind=kind, q=q, genre=genre, results=results,
