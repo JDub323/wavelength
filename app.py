@@ -946,11 +946,56 @@ def spotify_import(spotify_id):
     return redirect(url_for("playlist", playlist_id=playlist_id))
 
 
+# @app.route("/playlists/<int:playlist_id>/spotify/export", methods=["POST"])
+# @login_required
+# def spotify_export(playlist_id):
+#     """Save the playlist to the user's Spotify, in its (smoothed) order. Exporting again adds songs that
+#     are new since last time to the same Spotify playlist."""
+#     pl = playlist_or_404(playlist_id)
+#     ids = [r["track_id"] for r in query("""
+#         SELECT track_id FROM playlist_tracks WHERE playlist_id = %s
+#         ORDER BY position IS NULL, position, added_at DESC""", (playlist_id,))]
+#     if not ids:
+#         flash("The playlist is empty.", "error")
+#         return redirect(url_for("playlist", playlist_id=playlist_id))
+#     try:
+#         token = spotify_token()
+#         prev = query("SELECT spotify_playlist_id FROM playlist_exports WHERE playlist_id = %s AND user_id = %s",
+#                      (playlist_id, session["user_id"]), one=True)
+#         sp_id, already = prev and prev["spotify_playlist_id"], set()
+#         if sp_id:
+#             try:
+#                 already = {t["id"] for t in map(spotify.track_of, spotify.paged(
+#                     token, f"/playlists/{sp_id}/items", {"limit": 100}, 10000)) if t}
+#             except spotify.SpotifyError as e:
+#                 if e.status not in (403, 404):
+#                     raise
+#                 sp_id = None  # deleted (or no longer ours) on Spotify: make a new one
+#         if not sp_id:
+#             about = f"Made with Wavelength. Vibe: {pl['vibe_prompt']}" if pl["vibe_prompt"] else "Made with Wavelength"
+#             sp_id = spotify.call(token, "POST", "/me/playlists",
+#                                  body={"name": pl["name"], "description": about[:300], "public": False})["id"]
+#             execute("""INSERT INTO playlist_exports (playlist_id, user_id, spotify_playlist_id) VALUES (%s, %s, %s)
+#                        ON DUPLICATE KEY UPDATE spotify_playlist_id = VALUES(spotify_playlist_id),
+#                                                exported_at = CURRENT_TIMESTAMP""",
+#                     (playlist_id, session["user_id"], sp_id))
+#         new = [tid for tid in ids if tid not in already]
+#         for i in range(0, len(new), 100):
+#             spotify.call(token, "POST", f"/playlists/{sp_id}/items",
+#                          body={"uris": [f"spotify:track:{tid}" for tid in new[i:i + 100]]})
+#     except (spotify.SpotifyError, SpotifyNotLinked) as e:
+#         flash(spotify_problem(e), "error")
+#         return redirect(url_for("playlist", playlist_id=playlist_id))
+#     flash(f"Saved to Spotify: {len(new)} song{'s' if len(new) != 1 else ''} added"
+#           + (f" ({len(already)} were already there)." if already else "."), "ok")
+#     return redirect(url_for("playlist", playlist_id=playlist_id))
+
+
 @app.route("/playlists/<int:playlist_id>/spotify/export", methods=["POST"])
 @login_required
 def spotify_export(playlist_id):
-    """Save the playlist to the user's Spotify, in its (smoothed) order. Exporting again adds songs that
-    are new since last time to the same Spotify playlist."""
+    """Sync the playlist to the user's Spotify: same songs, same (smoothed) order. Songs that are on the
+    Spotify playlist but not in Wavelength are kept, moved to the end, so nothing is deleted over there."""
     pl = playlist_or_404(playlist_id)
     ids = [r["track_id"] for r in query("""
         SELECT track_id FROM playlist_tracks WHERE playlist_id = %s
@@ -962,15 +1007,15 @@ def spotify_export(playlist_id):
         token = spotify_token()
         prev = query("SELECT spotify_playlist_id FROM playlist_exports WHERE playlist_id = %s AND user_id = %s",
                      (playlist_id, session["user_id"]), one=True)
-        sp_id, already = prev and prev["spotify_playlist_id"], set()
+        sp_id, current = prev and prev["spotify_playlist_id"], []   # current: Spotify's songs, in order
         if sp_id:
             try:
-                already = {t["id"] for t in map(spotify.track_of, spotify.paged(
-                    token, f"/playlists/{sp_id}/items", {"limit": 100}, 10000)) if t}
+                current = [t["id"] for t in map(spotify.track_of, spotify.paged(
+                    token, f"/playlists/{sp_id}/items", {"limit": 100}, 10000)) if t]
             except spotify.SpotifyError as e:
                 if e.status not in (403, 404):
                     raise
-                sp_id = None  # deleted (or no longer ours) on Spotify: make a new one
+                sp_id, current = None, []  # deleted (or no longer ours) on Spotify: make a new one
         if not sp_id:
             about = f"Made with Wavelength. Vibe: {pl['vibe_prompt']}" if pl["vibe_prompt"] else "Made with Wavelength"
             sp_id = spotify.call(token, "POST", "/me/playlists",
@@ -979,15 +1024,37 @@ def spotify_export(playlist_id):
                        ON DUPLICATE KEY UPDATE spotify_playlist_id = VALUES(spotify_playlist_id),
                                                exported_at = CURRENT_TIMESTAMP""",
                     (playlist_id, session["user_id"], sp_id))
-        new = [tid for tid in ids if tid not in already]
-        for i in range(0, len(new), 100):
-            spotify.call(token, "POST", f"/playlists/{sp_id}/items",
-                         body={"uris": [f"spotify:track:{tid}" for tid in new[i:i + 100]]})
+
+        ours = set(ids)
+        extras = [tid for tid in dict.fromkeys(current) if tid not in ours]  # only on Spotify: keep, at the end
+        desired = ids + extras
+        added = len(ours - set(current))
+        reordered = bool(current) and [t for t in current if t in ours] != [t for t in ids if t in set(current)]
+
+        if desired == current:
+            flash("Spotify is already up to date.", "ok")
+            return redirect(url_for("playlist", playlist_id=playlist_id))
+
+        # PUT replaces the whole playlist with the first 100 (this is what fixes the order);
+        # POST appends the rest, 100 at a time (Spotify's limit per request)
+        uris = [f"spotify:track:{tid}" for tid in desired]
+        spotify.call(token, "PUT", f"/playlists/{sp_id}/items", body={"uris": uris[:100]})
+        for i in range(100, len(uris), 100):
+            spotify.call(token, "POST", f"/playlists/{sp_id}/items", body={"uris": uris[i:i + 100]})
+        execute("UPDATE playlist_exports SET exported_at = CURRENT_TIMESTAMP "
+                "WHERE playlist_id = %s AND user_id = %s", (playlist_id, session["user_id"]))
     except (spotify.SpotifyError, SpotifyNotLinked) as e:
         flash(spotify_problem(e), "error")
         return redirect(url_for("playlist", playlist_id=playlist_id))
-    flash(f"Saved to Spotify: {len(new)} song{'s' if len(new) != 1 else ''} added"
-          + (f" ({len(already)} were already there)." if already else "."), "ok")
+
+    parts = []
+    if added:
+        parts.append(f"{added} song{'s' if added != 1 else ''} added")
+    if reordered:
+        parts.append("order updated")
+    if extras:
+        parts.append(f"{len(extras)} song{'s' if len(extras) != 1 else ''} only on Spotify kept at the end")
+    flash("Synced to Spotify: " + (", ".join(parts) or "order updated") + ".", "ok")
     return redirect(url_for("playlist", playlist_id=playlist_id))
 
 

@@ -105,8 +105,16 @@ def call(token, method, path, params=None, body=None):
                 raw = resp.read()
             return json.loads(raw) if raw.strip() else None
         except urllib.error.HTTPError as e:
-            detail = _error_body(e).get("error", {})
+            raw_body = e.read().decode(errors="replace")
+            try:
+                detail = json.loads(raw_body or "{}").get("error", {})
+            except (ValueError, AttributeError):
+                detail = {}
             detail = detail if isinstance(detail, dict) else {"message": str(detail)}
+            # Spotify sometimes answers with plain text instead of JSON; keep it so the reason isn't lost.
+            if not detail.get("message") and raw_body.strip():
+                detail["message"] = raw_body.strip()[:300]
+            print(f"SPOTIFY {method} {url} -> {e.code} body={raw_body[:300]!r}", flush=True)
             wait = int(e.headers.get("Retry-After", "0") or 0)
             if e.code == 429 and detail.get("reason") != "QUOTA_EXCEEDED" and wait <= 5 and attempt < 2:
                 time.sleep(wait or 1)  # brief rate limit: wait and retry
