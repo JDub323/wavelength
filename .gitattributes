@@ -1,2 +1,5 @@
+# Store text files with LF line endings in git; each checkout converts to its own platform's.
+* text=auto
+# make and sh need LF even in a Windows checkout
 Makefile text eol=lf
 *.sh text eol=lf
