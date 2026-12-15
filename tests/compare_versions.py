@@ -5,14 +5,13 @@ years, the release-year script; Spotify is faked) and diff every page, JSON answ
     python tests/compare_versions.py --db-a wl_compare_a --db-b wl_compare_b              # main vs working tree
     python tests/compare_versions.py --old 50d896e --new HEAD --db-a wl_compare_a --db-b wl_compare_b
 
-WARNING: each version first runs its load_data.py into its database, which DROPS AND RECREATES EVERY TABLE
+WARNING: each run first loads fresh data into its database, which DROPS AND RECREATES EVERY TABLE
 there. Use scratch databases (created if your account may); --db-a and --db-b may be the same one, since the
 two runs happen one after the other. The app's own database (DB_NAME) is refused unless you pass
 --allow-app-db: only do that after backing it up. Credentials come from .env / the environment as usual.
 Takes a few minutes: the catalog is loaded twice.
 
-Expected noise: the seeded listening history is spread over "the last 180 days" from the moment it is loaded,
-so a profile's "night owl / early bird" label or a "since <month>" line can differ between the two loads.
+Both versions start from the same data: the new version's load_data.py and schema.sql load both databases.
 """
 import argparse
 import difflib
@@ -71,14 +70,15 @@ def main():
     for name, (code_dir, db_name) in runs.items():
         out = os.path.join(work, f"{name}.json")
         print(f"--- {name}: {args.old if name == 'old' else args.new or 'working tree'} in {db_name}", flush=True)
-        subprocess.run([sys.executable, os.path.join(TESTS, "compare_driver.py"), code_dir, db_name, out, args.dataset],
+        subprocess.run([sys.executable, os.path.join(TESTS, "compare_driver.py"), code_dir, db_name, out, args.dataset,
+                        runs["new"][0]],  # the new version's loader builds both starting databases
                        check=True, env={**os.environ, "PYTHONHASHSEED": "0"})  # same set order in both runs
         results[name] = json.load(open(out, encoding="utf-8"))
 
     old, new = results["old"], results["new"]
     if old["seed_checksums"] != new["seed_checksums"] or old["catalog_checksums"] != new["catalog_checksums"]:
-        print("The two versions started from different data (their load_data.py differ), so their pages can't be "
-              f"compared step by step.\n  old: {old['seed_checksums']}\n  new: {new['seed_checksums']}")
+        print("The two runs started from different data even though the same loader built both, so their pages "
+              f"can't be compared step by step.\n  old: {old['seed_checksums']}\n  new: {new['seed_checksums']}")
         sys.exit(2)
     problems = 0
     for key in ("load_tail", "catalog_checksums", "ids", "years_script", "spotify_calls"):

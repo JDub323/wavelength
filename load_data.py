@@ -134,11 +134,14 @@ def rand_time(rng, days_back=180, after=None):
 
 
 def generate_users_and_activity(conn, n_users, seed=42):
+    """The same seed gives the same users and activity on any server (dates count back from now). Keep it that
+    way: read rows in a fixed order, and never let a set's iteration order decide what the rng is used for."""
     rng = random.Random(seed)
     pw_hash = generate_password_hash(DEMO_PASSWORD)  # one hash reused so seeding stays fast
     with conn.cursor() as cur:
         cur.execute("""SELECT tg.genre_id, t.track_id, COALESCE(t.popularity, 0), COALESCE(t.duration_ms, 200000)
-                       FROM track_genres tg JOIN tracks t ON t.track_id = tg.track_id""")
+                       FROM track_genres tg JOIN tracks t ON t.track_id = tg.track_id
+                       ORDER BY tg.genre_id, t.track_id""")
         by_genre = {}
         for gid, track_id, pop, dur in cur.fetchall():
             by_genre.setdefault(gid, []).append((track_id, pop + 1, dur))
@@ -209,7 +212,7 @@ def generate_users_and_activity(conn, n_users, seed=42):
                 collaborators = [rng.choice(friends_of[uid])]
                 collab_rows.append((pid, collaborators[0]))
             chosen = {t[0] for t in sample(gid, rng.randint(8, 30))}
-            for track_id in chosen:
+            for track_id in sorted(chosen):
                 adder = rng.choice([uid] + collaborators)
                 t = rand_time(rng, after=created)
                 pt_rows.append((pid, track_id, adder, t))

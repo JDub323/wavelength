@@ -1,7 +1,10 @@
 """One half of compare_versions.py: run one version of the code against one scratch database and record
 what it does (pages, flashes, JSON answers, resulting rows). Not a test on its own; see compare_versions.py.
 
-    python tests/compare_driver.py <code_dir> <db_name> <out.json> <dataset.csv>
+    python tests/compare_driver.py <code_dir> <db_name> <out.json> <dataset.csv> [<loader_dir>]
+
+loader_dir: whose load_data.py and schema.sql build the starting data (default code_dir). compare_versions.py
+passes the new version's, so both versions start from identical rows even if the loader itself changed.
 """
 import getpass
 import io
@@ -19,6 +22,7 @@ sys.path.insert(0, TESTS)
 from fake_spotify import FakeSpotify, IMPORT_ID, track_obj  # noqa: E402
 
 code_dir, db_name, out_path, dataset = sys.argv[1:5]
+loader_dir = sys.argv[5] if len(sys.argv) > 5 else code_dir
 
 # credentials: environment first, then the project's .env (the exported old version has none)
 env_file = os.path.join(ROOT, ".env")
@@ -33,12 +37,11 @@ os.environ.pop("SHOW_SQL", None)
 getpass.getpass = lambda *a, **k: os.environ.get("DB_PASSWORD", "")  # the scripts prompt when it is empty
 
 record = {"steps": []}
-# load_data.py's seed data is not reproducible on its own; pin the three things that vary between loads so both
-# versions get exactly the same rows:
-#  - it dates activity back from datetime.now(): stop the clock at one fixed moment
+# pin what still varies between two loads with the same seed, so both versions get exactly the same rows:
+#  - load_data.py dates activity back from datetime.now(): stop the clock at one fixed moment
 #  - every password hash gets a random salt: use a fixed one
-#  - it loops over sets of track ids, whose order changes with each process's hash seed: compare_versions.py
-#    runs this driver (and so the load) with PYTHONHASHSEED=0
+#  - loaders before December 2026 also looped over sets, whose order follows each process's hash seed:
+#    compare_versions.py runs this driver (and so the load) with PYTHONHASHSEED=0
 FROZEN_LOAD = """
 import datetime as _dt, runpy, sys
 import werkzeug.security as _ws
@@ -52,7 +55,7 @@ _dt.datetime = _Frozen
 sys.argv = ["load_data.py"] + sys.argv[1:]
 runpy.run_path("load_data.py", run_name="__main__")
 """
-load = subprocess.run([sys.executable, "-c", FROZEN_LOAD, dataset, "--users", "80"], cwd=code_dir, env=os.environ,
+load = subprocess.run([sys.executable, "-c", FROZEN_LOAD, dataset, "--users", "80"], cwd=loader_dir, env=os.environ,
                       capture_output=True, text=True, encoding="utf-8", errors="replace")
 assert load.returncode == 0, load.stdout[-1500:] + load.stderr[-1500:]
 record["load_tail"] = re.sub(r"in [\d.]+s", "in Ns", load.stdout.strip().splitlines()[-1])
