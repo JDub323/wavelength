@@ -5,7 +5,7 @@ import pymysql
 from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 
 from core import flow, vibes
-from core.catalog import available_languages, years_loaded
+from core.catalog import all_genres, available_languages, years_loaded
 from core.playlists import (add_tracks, apply_vibe, ensure_target, ordered_track_ids, playlist_languages,
                             playlist_or_404, recommend, set_languages, set_target)
 from core.spotify_account import spotify_link
@@ -37,7 +37,7 @@ def home():
         SELECT u.user_id, u.username, u.display_name FROM friendships f
         JOIN users u ON u.user_id = f.user_id
         WHERE f.friend_id = %s AND f.status = 'pending'""", (uid,))
-    genres = query("SELECT genre_id, name FROM genres ORDER BY name")
+    genres = all_genres()
     return render_template("home.html", playlists=playlists, wrapped=wrapped, friends=friends, requests_in=requests_in,
                            genres=genres, languages=available_languages())
 
@@ -125,7 +125,7 @@ def playlist(playlist_id):
         SELECT g.name, pg.weight, pg.required FROM playlist_genres pg JOIN genres g ON g.genre_id = pg.genre_id
         WHERE pg.playlist_id = %s AND (pg.weight > 0 OR pg.required)
         ORDER BY pg.required DESC, pg.weight DESC, g.name LIMIT 6""", (playlist_id,))
-    genres = query("SELECT genre_id, name FROM genres ORDER BY name")
+    genres = all_genres()
     return render_template("playlist.html", pl=pl, tracks=tracks, collaborators=collaborators, invitable=invitable,
                            genres=genres,
                            top_genres=top_genres, suggestions=recommend(pl, limit=10),

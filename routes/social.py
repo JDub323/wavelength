@@ -2,6 +2,7 @@
 import pymysql
 from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 
+from core.catalog import all_genres
 from core.playlists import my_playlists, playlist_or_404
 from core.sql import ARTISTS_OF, CAN_EDIT, GENRES_OF, execute, get_db, query
 from core.taste import are_friends
@@ -88,7 +89,7 @@ def search():
                       WHERE ta2.track_id = t.track_id AND a2.name LIKE %s))
             ORDER BY p.name, p.playlist_id, t.name, t.track_id LIMIT 100""", (uid, uid, like, like, like))
 
-    genres = query("SELECT name FROM genres ORDER BY name")
+    genres = all_genres()
     return render_template("search.html", kind=kind, q=q, genre=genre, results=results,
                            genres=genres, playlists=my_playlists() if kind == "tracks" else [])
 

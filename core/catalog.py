@@ -35,6 +35,17 @@ def genre_stats(genre_ids):
     return _genre_stats[key]
 
 
+_genres = None
+
+
+def all_genres():
+    """Every genre as {genre_id, name}, alphabetical (for the genre pickers). Cached per process."""
+    global _genres
+    if _genres is None:
+        _genres = query("SELECT genre_id, name FROM genres ORDER BY name")
+    return _genres
+
+
 _languages = None
 
 
