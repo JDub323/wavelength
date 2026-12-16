@@ -16,6 +16,20 @@ bp = Blueprint("spotify", __name__)
 IMPORT_MAX = 1000     # songs read from one Spotify playlist
 
 
+def already_in_wavelength(user_id):
+    """{spotify playlist id: wavelength playlist id} for Spotify playlists this user already has in Wavelength:
+    ones they imported, and ones they saved (exported) from a Wavelength playlist."""
+    rows = query("""SELECT spotify_source_id AS sp_id, playlist_id FROM playlists
+                    WHERE owner_id = %s AND spotify_source_id IS NOT NULL
+                    UNION ALL
+                    SELECT spotify_playlist_id, playlist_id FROM playlist_exports WHERE user_id = %s""",
+                 (user_id, user_id))
+    found = {}
+    for r in rows:
+        found.setdefault(r["sp_id"], r["playlist_id"])
+    return found
+
+
 @bp.route("/spotify")
 @login_required
 def page():
@@ -23,7 +37,9 @@ def page():
     if acct:
         try:
             playlists = spotify.paged(spotify_token(), "/me/playlists", {"limit": 50}, 200)
+            have = already_in_wavelength(session["user_id"])
             for p in playlists:
+                p["wavelength_id"] = have.get(p.get("id"))
                 p["total"] = spotify.playlist_total(p)
                 p["image"] = (p.get("images") or [{}])[0].get("url") if p.get("images") else None
         except (spotify.SpotifyError, SpotifyNotLinked) as e:
@@ -93,6 +109,10 @@ def import_playlist(spotify_id):
     (target + genre weights) learned from them, so swiping continues in the same style."""
     if not SPOTIFY_ID_RE.match(spotify_id):
         abort(404)
+    existing = already_in_wavelength(session["user_id"]).get(spotify_id)
+    if existing:
+        flash("That Spotify playlist is already in your Wavelength account.", "error")
+        return redirect(url_for("playlists.playlist", playlist_id=existing))
     try:
         token = spotify_token()
         info = spotify.call(token, "GET", f"/playlists/{spotify_id}")

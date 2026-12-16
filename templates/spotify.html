@@ -36,9 +36,11 @@
       <td>{{ p.name }}</td>
       <td class="muted">{{ (p.owner or {}).get('display_name') or '' }}</td>
       <td class="muted">{{ p.total if p.total is not none else '' }}</td>
-      <td><form method="post" action="{{ url_for('spotify.import_playlist', spotify_id=p.id) }}"
+      <td>{% if p.wavelength_id %}
+        <a class="btn small ghost" href="{{ url_for('playlists.playlist', playlist_id=p.wavelength_id) }}">In Wavelength</a>
+      {% else %}<form method="post" action="{{ url_for('spotify.import_playlist', spotify_id=p.id) }}"
                 onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Importing…'">
-        <button class="btn small">Import</button></form></td>
+        <button class="btn small">Import</button></form>{% endif %}</td>
     </tr>
   {% endfor %}
   </tbody>
