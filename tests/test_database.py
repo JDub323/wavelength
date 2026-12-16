@@ -265,6 +265,14 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(new, (("spotify", 2004, "Brand New Artist"), ("spotify", 2004, named[0][2])))
         self.assertIsNotNone(sql("SELECT target_energy FROM playlists WHERE playlist_id = %s", (pid,))[0][0])
 
+        # importing the same Spotify playlist again goes to the existing copy instead of making another
+        with mock.patch("urllib.request.urlopen", fake):
+            again = client.post(f"/spotify/import/{fake_spotify.IMPORT_ID}")
+        self.assertEqual(again.status_code, 302)
+        self.assertTrue(again.headers["Location"].endswith(f"/playlists/{pid}"), again.headers["Location"])
+        self.assertEqual(sql("SELECT COUNT(*) FROM playlists WHERE owner_id = %s AND spotify_source_id = %s",
+                             (self.a, fake_spotify.IMPORT_ID))[0][0], 1)
+
     def test_spotify_export_and_play(self):
         self.link_spotify(self.a)
         client = self.client_for(self.a_name)
